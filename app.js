@@ -5,7 +5,7 @@ const CONFIG = {
   clientId: '',             // Application ID из GitLab; пусто - вход без GitLab, по ФИО
   redirectUri: '',          // пусто - адрес самой страницы без параметров
   manualFallback: true,     // пускать по ФИО, если GitLab не отвечает дольше gitlabTimeoutMs
-  gitlabTimeoutMs: 120_000,
+  gitlabTimeoutMs: 60_000,
   allowMissingDevices: true, // разрешить начать без камеры или микрофона после предупреждения
 
   screen: { width: 1920, height: 1080, fps: 5, bitrate: 400_000 },
@@ -159,11 +159,13 @@ function saveAttempt(value) {
 const newAttempt = () => ({ first: Date.now(), left: false, probes: [] });
 const timeLeft = () => Math.max(0, attempt.first + CONFIG.gitlabTimeoutMs - Date.now());
 
-function countdown(text) {
+function countdown(text, busy = false) {
   clearInterval(loginTimer);
+  $('loginStatus').classList.toggle('busy', busy);
   const show = () => {
     const s = Math.ceil(timeLeft() / 1000);
     $('loginStatus').textContent = `${text} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    $('loginStatus').style.setProperty('--left', `${timeLeft() / CONFIG.gitlabTimeoutMs * 100}%`);
   };
   show();
   loginTimer = setInterval(show, 500);
@@ -172,6 +174,8 @@ function countdown(text) {
 function stopCountdown() {
   clearInterval(loginTimer);
   $('loginStatus').textContent = '';
+  $('loginStatus').classList.remove('busy');
+  $('loginStatus').style.removeProperty('--left');
 }
 
 // Возвращает { status, body } или null, если GitLab не ответил (сеть, таймаут, 5xx).
@@ -196,6 +200,9 @@ async function askGitlab(step, path, options, maxMs = 10_000) {
 }
 
 async function waitGitlab(step, path, options) {
+  stopCountdown();
+  $('loginStatus').textContent = 'Проверяем GitLab...';
+  $('loginStatus').classList.add('busy');
   for (;;) {
     const answer = await askGitlab(step, path, options, Math.min(10_000, Math.max(3000, timeLeft())));
     if (answer) {
@@ -206,7 +213,7 @@ async function waitGitlab(step, path, options) {
       stopCountdown();
       throw Object.assign(new Error('GitLab не отвечает'), { noAnswer: true });
     }
-    countdown('GitLab не отвечает, пробуем ещё, осталось');
+    countdown('GitLab не отвечает, пробуем ещё, осталось', true);
     await sleep(Math.min(3000, timeLeft()));
   }
 }
@@ -247,7 +254,6 @@ function loginFailed(e) {
 async function loginClick() {
   $('oauthBtn').disabled = true;
   $('loginError').textContent = '';
-  $('loginStatus').textContent = 'Проверяем, отвечает ли GitLab...';
   saveAttempt(attempt ? { ...attempt, left: false } : newAttempt());
   try {
     await waitGitlab('probe', '/api/v4/version');

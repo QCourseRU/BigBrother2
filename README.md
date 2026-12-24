@@ -23,7 +23,7 @@ Admin → Applications (или Group → Settings → Applications) → New appl
 - **Confidential - снять галочку** (секрет странице не нужен, используется PKCE).
 - Scopes: только `read_user`.
 
-Если GitLab не отвечает 2 минуты (`gitlabTimeoutMs`), страница пускает по ФИО: файлы начинаются с `nogitlab-<ФИО латиницей>`,
+Если GitLab не отвечает минуту (`gitlabTimeoutMs`), страница пускает по ФИО: файлы начинаются с `nogitlab-<ФИО латиницей>`,
 в журнале `"auth": "no-gitlab"`, полное ФИО и история попыток (`login-without-gitlab`). Отключить: `manualFallback: false`.
 
 ## Что получается

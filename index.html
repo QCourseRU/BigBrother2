@@ -149,6 +149,11 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 #fatal { border-color: var(--red-line); background: var(--red-soft); padding-left: 56px; font-size: 18px; }
 #fatal::before { left: 22px; top: 26px; }
 #loginStatus { font-variant-numeric: tabular-nums; }
+#loginStatus.busy { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-weight: 600; }
+#loginStatus.busy::before { content: ""; flex: none; width: 22px; height: 22px; border: 3px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: spin .9s linear infinite; }
+#loginStatus.busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: var(--left, 0); height: 3px; background: var(--text); transition: width .5s linear; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: .35; } }
 
 #banner { background: var(--red-solid); color: #fff; border: 2px solid #fff; border-radius: 14px; padding: 16px 20px 16px 60px; margin-bottom: 16px; font-size: 20px; line-height: 1.35; font-weight: 700; position: sticky; top: 8px; z-index: 2; box-shadow: 0 0 0 4px var(--red-solid), 0 14px 32px -8px rgba(120, 10, 5, .6); animation: alarm 1s ease-in-out 5; }
 #banner::before { left: 20px; top: 18px; width: 28px; height: 28px; }
@@ -202,6 +207,8 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
+  #loginStatus.busy::before { animation: pulse 2.4s ease-in-out infinite; }
+  #loginStatus.busy::after { transition: none; }
 }
 </style>
 </head>
@@ -228,7 +235,7 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
     <div>
       <div class="wordmark">Биг Брат <b>2</b></div>
       <h1>Запись экзамена</h1>
-      <p class="tagline">Большой Брат смотрит. Запись остаётся у вас.</p>
+      <p class="tagline">Мы, русские, не обманываем друг друга.</p>
     </div>
   </div>
   <div class="side">
