@@ -724,7 +724,7 @@ function refresh() {
   if (S.storageError) parts.push('Браузер не даёт сохранять запись на диск, она копится в памяти. Не закрывайте вкладку и освободите место.');
   $('banner').replaceChildren(...parts);
   $('banner').hidden = !parts.length;
-  document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись экзамена' : 'Запись экзамена';
+  document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись - Биг Брат 2' : 'Биг Брат 2';
 }
 
 async function restore(kind, btn) {
