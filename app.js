@@ -2,7 +2,7 @@
 
 const CONFIG = {
   gitlabUrl: 'https://gitlab.qcourse.ru',
-  clientId: '',             // Application ID из GitLab; пусто - вход без GitLab, по ФИО
+  clientId: '4be53ab2136c0e76f5e54a8445a4724edf72c84a1d6ab0d721242415a510e6e5',             // Application ID из GitLab; пусто - вход без GitLab, по ФИО
   redirectUri: '',          // пусто - адрес самой страницы без параметров
   manualFallback: true,     // пускать по ФИО, если GitLab не отвечает дольше gitlabTimeoutMs
   gitlabTimeoutMs: 60_000,
