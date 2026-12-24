@@ -148,6 +148,7 @@ details[open] summary { margin-bottom: 6px; }
 p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-line); border-radius: 12px; padding-top: 11px; padding-bottom: 11px; padding-right: 16px; }
 #fatal { border-color: var(--red-line); background: var(--red-soft); padding-left: 56px; font-size: 18px; }
 #fatal::before { left: 22px; top: 26px; }
+#resume { border-left: 4px solid var(--red-solid); }
 #loginStatus { font-variant-numeric: tabular-nums; }
 #loginStatus.busy { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-weight: 600; }
 #loginStatus.busy::before { content: ""; flex: none; width: 22px; height: 22px; border: 3px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: spin .9s linear infinite; }
@@ -254,6 +255,17 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 <div id="spaceWarn" class="warn" hidden></div>
 <div id="banner" role="alert" hidden></div>
 
+<section id="resume" class="card" hidden>
+  <h2 id="resumeTitle"></h2>
+  <p id="resumeWho"></p>
+  <ul>
+    <li>Выберите весь экран</li>
+    <li>Файлы до обрыва сохранены</li>
+  </ul>
+  <p class="error" id="resumeError"></p>
+  <div class="row"><button class="main" id="resumeBtn">Продолжить</button><button id="resumeNo">Не продолжать</button></div>
+</section>
+
 <section id="saved" class="card" hidden>
   <h2>Прошлые записи</h2>
   <div id="savedList"></div>
@@ -303,7 +315,8 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 
 <section id="preview" class="card" hidden>
   <div class="row"><span class="lamp" id="lamp-screen">Экран</span><span class="lamp" id="lamp-cam">Камера</span><span class="lamp" id="lamp-mic">Микрофон</span>
-    <div class="meter"><div id="level"></div></div><span class="hint" id="silence"></span></div>
+    <div class="meter"><div id="level"></div></div></div>
+  <div id="signalWarn" class="warn" role="status" hidden></div>
   <div class="videos" id="videos">
     <video id="v-screen" muted autoplay playsinline></video>
     <video id="v-cam" muted autoplay playsinline></video>

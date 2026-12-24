@@ -24,6 +24,15 @@ const CONFIG = {
   stallMs: 30_000,
   muteMs: 10_000,
   lowSpaceBytes: 1e9,
+  resumeMaxAgeMs: 3 * 3600_000, // более старые прерванные записи не предлагать продолжить
+  signal: { // предупреждения на шаге «Проверка»
+    everyMs: 2000,
+    checks: 4,        // столько плохих проверок подряд до предупреждения
+    stillDiff: 0.05,  // средняя разница соседних кадров, 0-255
+    dark: 12,         // средняя яркость, 0-255
+    micQuiet: 0.003,  // пик до первого услышанного звука, около -50 дБ
+    micDead: 0.0001,  // пик после него, около -80 дБ: молчать можно
+  },
 };
 
 const $ = id => document.getElementById(id);
@@ -51,6 +60,7 @@ const S = {
   pending: new Set(),
   storageError: false,
   busy: false,
+  signals: { cam: '', mic: '' },
   files: [],
 };
 
@@ -341,10 +351,14 @@ async function fetchUser() {
   return { login: body.username, name: body.name, auth: 'gitlab' };
 }
 
-function setUser(user) {
+function showUser(user) {
   S.user = user;
-  log('login', user);
   $('who').textContent = user.auth === 'no-gitlab' ? `${user.name} - вход без GitLab` : user.name ? `${user.name} (${user.login})` : user.login;
+}
+
+function setUser(user) {
+  log('login', user);
+  showUser(user);
   setStep('check');
 }
 
@@ -407,6 +421,7 @@ function setTrack(kind, track) {
   if (kind === 'screen') {
     track.addEventListener('configurationchange', () => log('screen-config', trackInfo(track)));
   }
+  resetSignal(kind);
   if (kind === 'mic') attachMeter(track);
   else $(`v-${kind}`).srcObject = new MediaStream([track]);
   const done = sync();
@@ -515,12 +530,12 @@ function deviceErrorText(kind, e) {
   return `${NAMES[kind]}: ${reason}`;
 }
 
-async function pickCamAndMic() {
+async function pickCamAndMic(kinds = ['cam', 'mic']) {
   try {
-    return await getDevices(['cam', 'mic']);
+    return await getDevices(kinds);
   } catch { /* ниже пробуем по отдельности, чтобы понять, что именно не работает */ }
   const errors = [];
-  for (const kind of ['cam', 'mic']) {
+  for (const kind of kinds) {
     try {
       await getDevices([kind]);
     } catch (e) {
@@ -565,12 +580,12 @@ function attachMeter(track) {
 function updateMeter() {
   if (!analyser || !live(S.tracks.mic)) {
     $('level').style.width = '0';
-    $('silence').textContent = '';
     return;
   }
   const buf = new Float32Array(analyser.fftSize);
   analyser.getFloatTimeDomainData(buf);
   const peak = buf.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  micPeak = Math.max(micPeak, peak);
   const db = 20 * Math.log10(peak + 1e-6);
   $('level').style.width = `${Math.max(0, Math.min(100, (db + 60) / 60 * 100))}%`;
   if (peak > 0.003) {
@@ -578,11 +593,89 @@ function updateMeter() {
     silenceLogged = false;
   }
   const quiet = Date.now() - lastSound;
-  $('silence').textContent = quiet > 6000 ? 'Нет звука, скажите что-нибудь' : '';
   if (S.recording && quiet > 120_000 && !silenceLogged) {
     silenceLogged = true;
     log('mic-silent', { seconds: Math.round(quiet / 1000) });
   }
+}
+
+// ---------- картинка и звук на шаге «Проверка» ----------
+
+const frameCanvas = document.createElement('canvas');
+frameCanvas.width = 32;
+frameCanvas.height = 24;
+const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
+let prevFrame = null, stillCount = 0, darkCount = 0;
+let micPeak = 0, micHeard = false, quietCount = 0;
+let signalTimer = 0;
+
+function resetSignal(kind) {
+  if (kind === 'cam') {
+    prevFrame = null;
+    stillCount = darkCount = 0;
+  }
+  if (kind === 'mic') {
+    micPeak = quietCount = 0;
+    micHeard = false;
+  }
+}
+
+function checkCam() {
+  const video = $('v-cam');
+  if (problem('cam') || video.readyState < 2) {
+    resetSignal('cam');
+    return '';
+  }
+  const { checks, stillDiff, dark } = CONFIG.signal;
+  // Без сглаживания: усреднение съело бы шум матрицы, по которому видно живую камеру.
+  frameCtx.imageSmoothingEnabled = false;
+  frameCtx.drawImage(video, 0, 0, 32, 24);
+  const frame = frameCtx.getImageData(0, 0, 32, 24).data;
+  let sum = 0, diff = 0;
+  for (let i = 0; i < frame.length; i++) {
+    if (i % 4 === 3) continue;
+    sum += frame[i];
+    if (prevFrame) diff += Math.abs(frame[i] - prevFrame[i]);
+  }
+  const values = 32 * 24 * 3;
+  darkCount = sum / values < dark ? darkCount + 1 : 0;
+  stillCount = prevFrame && diff / values < stillDiff ? stillCount + 1 : 0;
+  prevFrame = frame;
+  return darkCount >= checks ? 'Камера: темно' : stillCount >= checks ? 'Камера: картинка не меняется' : '';
+}
+
+function checkMic() {
+  const peak = micPeak;
+  micPeak = 0;
+  if (problem('mic') || audioCtx?.state !== 'running') {
+    quietCount = 0;
+    return '';
+  }
+  const { checks, micQuiet, micDead } = CONFIG.signal;
+  if (peak > micQuiet) micHeard = true;
+  quietCount = peak < (micHeard ? micDead : micQuiet) ? quietCount + 1 : 0;
+  return quietCount >= checks ? 'Микрофон: нет звука, скажите что-нибудь' : '';
+}
+
+function checkSignals() {
+  if (document.hidden) {
+    stillCount = darkCount = quietCount = 0;
+    return;
+  }
+  showSignals({ cam: checkCam(), mic: checkMic() });
+}
+
+function showSignals(signals) {
+  const texts = Object.values(signals).filter(Boolean);
+  const changed = texts.join() !== Object.values(S.signals).filter(Boolean).join();
+  S.signals = signals;
+  if (!changed) return;
+  $('signalWarn').hidden = !texts.length;
+  $('signalWarn').replaceChildren(...texts.map(text => {
+    const row = document.createElement('div');
+    row.textContent = text;
+    return row;
+  }));
 }
 
 function beep() {
@@ -634,7 +727,7 @@ function startSegment(stream, video, audio) {
     if (now - cur.lastData > CONFIG.timesliceMs * 4) log('data-gap', { stream, seg, seconds: Math.round((now - cur.lastData) / 1000) });
     cur.lastData = now;
     S.bytes += blob.size;
-    const write = saveChunk({ sid, stream, seg, num: num++, mime: cur.rec.mimeType, blob });
+    const write = saveChunk({ sid, stream, seg, num: num++, mime: cur.rec.mimeType, t: now, blob });
     S.pending.add(write);
     write.finally(() => S.pending.delete(write));
     if (S.recording) tick();
@@ -707,6 +800,7 @@ function refresh() {
 
   const broken = S.recording && !S.starting ? S.expected.filter(problem) : [];
   const key = broken.map(k => k + problem(k)).join() + S.storageError;
+  document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись - Биг Брат 2' : 'Биг Брат 2';
   if (key === bannerKey) return;
   bannerKey = key;
   if (broken.length) log('banner', { broken: broken.map(k => `${k}: ${problem(k)}`) });
@@ -722,7 +816,6 @@ function refresh() {
   if (S.storageError) parts.push('Запись не сохраняется на диск. Освободите место, не закрывайте вкладку.');
   $('banner').replaceChildren(...parts);
   $('banner').hidden = !parts.length;
-  document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись - Биг Брат 2' : 'Биг Брат 2';
 }
 
 async function restore(kind, btn) {
@@ -774,13 +867,16 @@ async function wakeLock() {
   } catch { /* не критично */ }
 }
 
+const clock = s => [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':');
+
 let lastSpaceCheck = 0;
 
 function tick() {
   if (!S.recording) return;
   const s = Math.floor((Date.now() - S.session.startedAt) / 1000);
-  $('timer').textContent = [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':');
-  $('size').textContent = `записано ${formatBytes(S.bytes)}`;
+  const gap = (S.session.gaps || []).reduce((sum, g) => sum + g.seconds, 0);
+  $('timer').textContent = clock(s);
+  $('size').textContent = `записано ${formatBytes(S.bytes)}${gap ? `, разрыв ${clock(gap)}` : ''}`;
   refresh();
   if (logDirty) saveSession();
   if (Date.now() - lastSpaceCheck > 300_000) {
@@ -840,9 +936,13 @@ async function start() {
   const now = new Date();
   const base = `${S.user.login.replace(/[^\w.-]/g, '_')}-${stamp(now)}`;
   S.session = { id: base, login: S.user.login, name: S.user.name, auth: S.user.auth, base, startedAt: +now, status: 'recording' };
-  navigator.locks?.request(`exam-recorder-${base}`, () => new Promise(() => {}));
+  takeLock(base);
   S.expected = ['screen', 'cam', 'mic'].filter(k => !missing.includes(k));
-  log('start', { userAgent: navigator.userAgent, missing, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, multiMonitor: window.screen.isExtended, mimeTypes });
+  log('start', { userAgent: navigator.userAgent, missing, warnings: Object.values(S.signals).filter(Boolean), screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, multiMonitor: window.screen.isExtended, mimeTypes });
+  await beginRecording();
+}
+
+async function beginRecording() {
   S.recording = true;
   S.starting = true;
   lastSpaceCheck = Date.now();
@@ -852,6 +952,110 @@ async function start() {
   await saveSession();
   tick();
   wakeLock();
+}
+
+const lockName = sid => `exam-recorder-${sid}`;
+const heldLocks = async () => (await navigator.locks?.query())?.held.map(l => l.name) || [];
+let releaseLock = null;
+
+function takeLock(sid) {
+  if (!navigator.locks || releaseLock) return Promise.resolve(true);
+  return new Promise(resolve => {
+    navigator.locks.request(lockName(sid), { ifAvailable: true }, lock => {
+      resolve(!!lock);
+      return lock && new Promise(release => { releaseLock = release; });
+    });
+  });
+}
+
+// ---------- продолжение после падения ----------
+
+async function findInterrupted() {
+  const sessions = await dbRun('sessions', 'readonly', s => s.getAll());
+  const found = [];
+  for (const session of sessions.filter(s => s.status === 'recording')) {
+    const seg = { screen: 0, cam: 0 };
+    let bytes = 0, last = session.startedAt;
+    for (const c of await loadChunks(session.id)) {
+      seg[c.stream] = Math.max(seg[c.stream], c.seg);
+      bytes += c.blob.size ?? c.blob.byteLength;
+      last = Math.max(last, c.t || 0);
+    }
+    if (Date.now() - last < CONFIG.resumeMaxAgeMs) found.push({ session, seg, bytes, last });
+  }
+  found.sort((a, b) => b.last - a.last);
+  if (!found.length) return null;
+  const alive = async () => {
+    const locks = await heldLocks();
+    return found.filter(f => locks.includes(lockName(f.session.id)));
+  };
+  // После перезагрузки страницы её старая блокировка может пропасть не сразу.
+  if ((await alive()).length) await sleep(1000);
+  const busy = await alive();
+  return found.find(f => !busy.includes(f)) || null;
+}
+
+function offerResume(found) {
+  const { session, last } = found;
+  setStep('login');
+  $('s-login').hidden = $('saved').hidden = true;
+  $('resumeTitle').textContent = `Запись прервана в ${new Date(last).toLocaleTimeString('ru')}`;
+  $('resumeWho').textContent = session.name || session.login;
+  $('resume').hidden = false;
+  $('resumeBtn').onclick = async () => {
+    $('resumeBtn').disabled = $('resumeNo').disabled = true;
+    $('resumeError').textContent = '';
+    try {
+      await resume(found);
+    } catch (e) {
+      $('resumeError').textContent = e.message;
+    }
+    $('resumeBtn').disabled = $('resumeNo').disabled = false;
+  };
+  $('resumeNo').onclick = () => {
+    for (const kind of Object.keys(S.tracks)) {
+      S.tracks[kind]?.stop();
+      S.tracks[kind] = null;
+    }
+    releaseLock?.();
+    releaseLock = null;
+    $('resume').hidden = true;
+    log('resume-declined', { id: session.id });
+    showSaved();
+    initLogin();
+  };
+}
+
+async function resume({ session, seg, bytes, last }) {
+  const locked = takeLock(session.id); // без await: Safari открывает выбор экрана только сразу после клика
+  if (!live(S.tracks.screen)) await pickScreen();
+  if (!await locked) {
+    S.tracks.screen.stop();
+    throw new Error('Запись открыта в другой вкладке.');
+  }
+  let missing = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
+  if (missing.length) {
+    try {
+      await pickCamAndMic(missing);
+    } catch (e) {
+      if (!CONFIG.allowMissingDevices || !confirm(`${e.message}\nВсё равно продолжить?`)) throw e;
+    }
+    missing = missing.filter(k => !live(S.tracks[k]));
+  }
+  if (!live(S.tracks.screen)) throw new Error('Экран не выбран. Нажмите ещё раз.');
+
+  const { log: events, ...info } = session;
+  const now = Date.now();
+  const gap = { from: new Date(last).toISOString(), to: new Date(now).toISOString(), seconds: Math.round((now - last) / 1000) };
+  S.session = { ...info, gaps: [...(info.gaps || []), gap] };
+  S.log = [...events, ...S.log];
+  S.seg = { ...seg };
+  S.bytes = bytes;
+  S.expected = ['screen', 'cam', 'mic'].filter(k => !missing.includes(k));
+  showUser({ login: info.login, name: info.name, auth: info.auth });
+  log('resume', { interruptedAt: gap.from, resumedAt: gap.to, gapSeconds: gap.seconds, lastSegments: seg, missing, userAgent: navigator.userAgent });
+  $('resume').hidden = true;
+  await beginRecording();
 }
 
 async function finish() {
@@ -951,11 +1155,11 @@ async function showSaved() {
     refresh();
     return;
   }
-  const locks = (await navigator.locks?.query())?.held.map(l => l.name) || [];
+  const locks = await heldLocks();
   $('savedList').replaceChildren(...sessions.map(session => {
     const row = document.createElement('div');
     const text = document.createElement('div');
-    const busy = locks.includes(`exam-recorder-${session.id}`);
+    const busy = locks.includes(lockName(session.id));
     text.textContent = `${session.login}, ${new Date(session.startedAt).toLocaleString('ru')} - `
       + (busy ? 'открыта в другой вкладке' : session.status === 'done' ? 'завершена' : 'прервана');
     row.append(text);
@@ -1001,7 +1205,12 @@ function setStep(step) {
   $('preview').hidden = step !== 'check' && step !== 'rec';
   $('videos').classList.toggle('small', step === 'rec');
   if (step === 'rec' || step === 'done') $('saved').hidden = true;
-  if (step === 'check') checkSpace();
+  clearInterval(signalTimer);
+  showSignals({ cam: '', mic: '' });
+  if (step === 'check') {
+    checkSpace();
+    signalTimer = setInterval(checkSignals, CONFIG.signal.everyMs);
+  }
   if (step === 'rec') for (const v of document.querySelectorAll('#trialVideos video')) v.pause();
   refresh();
 }
@@ -1024,7 +1233,24 @@ function fatal(text) {
 }
 
 function init() {
+  prepare();
+  if ($('fatal').hidden) startPage();
+  else showSaved();
+}
+
+async function startPage() {
+  let found = null;
+  try {
+    found = await Promise.race([findInterrupted(), sleep(5000)]);
+  } catch (e) {
+    log('resume-check-error', { error: errText(e) });
+  }
+  if (found) return offerResume(found);
   showSaved();
+  initLogin();
+}
+
+function prepare() {
   if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) return fatal('Телефон и планшет не подходят. Откройте на компьютере.');
   if (!window.isSecureContext) return fatal('Страница открыта без HTTPS. Откройте по https://.');
   if (!navigator.mediaDevices?.getDisplayMedia || !mimeTypes.length) return fatal('Браузер не записывает экран. Откройте в свежем Chrome, Edge, Firefox или Safari.');
@@ -1075,8 +1301,6 @@ function init() {
   document.addEventListener('click', () => audioCtx?.resume());
   setInterval(tick, 1000);
   setInterval(updateMeter, 100);
-
-  initLogin();
 }
 
 init();
