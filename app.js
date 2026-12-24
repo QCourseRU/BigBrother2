@@ -79,7 +79,7 @@ async function saveSession() {
   if (!S.session) return;
   logDirty = false;
   try {
-    await dbRun('sessions', 'readwrite', s => s.put({ ...S.session, log: S.log }));
+    await within(dbRun('sessions', 'readwrite', s => s.put({ ...S.session, log: S.log })));
   } catch (e) {
     logDirty = true;
     storageFailed(e);
@@ -122,6 +122,12 @@ async function dbRun(store, mode, fn) {
   });
 }
 
+// Зависшая операция IndexedDB не должна держать запись и завершение.
+function within(promise, ms = 20_000) {
+  return Promise.race([promise, sleep(ms).then(() => { throw Object.assign(new Error('хранилище не отвечает'), { timeout: true }); })]);
+}
+
+const chunkKey = c => `${c.stream}/${c.seg}/${c.num}`;
 const chunkRange = sid => IDBKeyRange.bound([sid], [sid, []]);
 const loadChunks = sid => dbRun('chunks', 'readonly', s => s.getAll(chunkRange(sid)));
 
@@ -132,16 +138,23 @@ async function deleteSession(sid) {
 
 async function saveChunk(chunk) {
   try {
-    await dbRun('chunks', 'readwrite', s => s.put(chunk));
-  } catch {
+    await within(dbRun('chunks', 'readwrite', s => s.put(chunk)));
+  } catch (first) {
     try { // некоторые браузеры не всегда умеют класть в IndexedDB именно Blob
+      if (first?.timeout) throw first;
       const blob = await chunk.blob.arrayBuffer();
-      await dbRun('chunks', 'readwrite', s => s.put({ ...chunk, blob }));
+      await within(dbRun('chunks', 'readwrite', s => s.put({ ...chunk, blob })));
     } catch (e) {
       S.memChunks.push(chunk);
       storageFailed(e);
       refresh();
+      return;
     }
+  }
+  if (S.storageError) {
+    S.storageError = false;
+    log('storage-ok');
+    refresh();
   }
 }
 
@@ -156,7 +169,12 @@ function base64url(bytes) {
 const randomString = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 
 // Попытка входа живёт в sessionStorage, чтобы отсчёт пережил уход на GitLab и возврат.
-let attempt = JSON.parse(sessionStorage.getItem('gitlabAttempt') || 'null');
+let attempt = null, storageBlocked = false;
+try {
+  attempt = JSON.parse(sessionStorage.getItem('gitlabAttempt') || 'null');
+} catch {
+  storageBlocked = true;
+}
 let loginTimer = 0;
 
 function saveAttempt(value) {
@@ -399,10 +417,7 @@ function setTrack(kind, track) {
   track.addEventListener('ended', () => {
     if (S.tracks[kind] !== track) return;
     log('track-ended', { kind });
-    if (S.recording) {
-      saveSession();
-      beep();
-    }
+    if (S.recording) saveSession();
     sync();
     refresh();
   });
@@ -569,6 +584,7 @@ function attachMeter(track) {
       analyser.fftSize = 2048;
     }
     meterSource?.disconnect();
+    meterSource = null;
     meterSource = audioCtx.createMediaStreamSource(new MediaStream([track]));
     meterSource.connect(analyser);
     lastSound = Date.now();
@@ -647,7 +663,7 @@ function checkCam() {
 function checkMic() {
   const peak = micPeak;
   micPeak = 0;
-  if (problem('mic') || audioCtx?.state !== 'running') {
+  if (problem('mic') || audioCtx?.state !== 'running' || !meterSource) {
     quietCount = 0;
     return '';
   }
@@ -804,7 +820,10 @@ function refresh() {
   document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись - Биг Брат 2' : 'Биг Брат 2';
   if (key === bannerKey) return;
   bannerKey = key;
-  if (broken.length) log('banner', { broken: broken.map(k => `${k}: ${problem(k)}`) });
+  if (broken.length) {
+    log('banner', { broken: broken.map(k => `${k}: ${problem(k)}`) });
+    beep();
+  }
   const parts = broken.map(kind => {
     const row = document.createElement('div');
     row.className = 'row';
@@ -903,7 +922,7 @@ async function trial() {
       });
       await Promise.race([sleep(CONFIG.trialMs), stopped]);
       if (rec.state !== 'inactive') rec.stop();
-      await stopped;
+      await Promise.race([stopped, sleep(5000)]);
       return new Blob(chunks, { type: rec.mimeType });
     });
     for (let left = CONFIG.trialMs / 1000; left > 0; left--) {
@@ -931,6 +950,7 @@ async function trial() {
 }
 
 async function start() {
+  if (S.session) return;
   const missing = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
   if (missing.some(k => !check.skip.includes(k)) && !confirm(`Не работает: ${missing.map(k => NAMES[k].toLowerCase()).join(', ')}.\nВсё равно начать?`)) return;
 
@@ -1047,8 +1067,8 @@ async function resume({ session, seg, bytes, last }) {
 
   const { log: events, ...info } = session;
   const now = Date.now();
-  const gap = { from: new Date(last).toISOString(), to: new Date(now).toISOString(), seconds: Math.round((now - last) / 1000) };
-  S.session = { ...info, gaps: [...(info.gaps || []), gap] };
+  const gap = { from: new Date(last).toISOString(), to: new Date(now).toISOString(), seconds: Math.max(0, Math.round((now - last) / 1000)) };
+  S.session = { ...info, gaps: [...(info.gaps || []).filter(g => g.from !== gap.from), gap] };
   S.log = [...events, ...S.log];
   S.seg = { ...seg };
   S.bytes = bytes;
@@ -1071,14 +1091,18 @@ async function finish() {
   S.session.finishedAt = Date.now();
   S.session.status = 'done';
   await saveSession();
-  let chunks = [];
-  try {
-    chunks = await loadChunks(S.session.id);
-  } catch (e) {
-    log('load-error', { error: errText(e) });
+  let chunks = null;
+  for (let i = 0; i < 2 && !chunks; i++) {
+    try {
+      chunks = await within(loadChunks(S.session.id), 30_000);
+    } catch (e) {
+      log('load-error', { error: errText(e) });
+      await sleep(1000);
+    }
   }
-  S.files = buildFiles({ ...S.session, log: S.log }, chunks.concat(S.memChunks));
-  $('doneTitle').textContent = 'Скачайте файлы';
+  const stored = new Set((chunks || []).map(chunkKey));
+  S.files = buildFiles({ ...S.session, log: S.log }, (chunks || []).concat(S.memChunks.filter(c => !stored.has(chunkKey(c)))));
+  $('doneTitle').textContent = chunks ? 'Скачайте файлы' : 'Запись не читается из браузера. Скачайте, что есть, обновите страницу и скачайте из «Прошлых записей».';
   $('doneBody').hidden = false;
   renderFiles($('files'), S.files);
   downloadFinal();
@@ -1186,6 +1210,7 @@ async function showSaved() {
     del.textContent = 'Удалить из браузера';
     del.onclick = async () => {
       if (!confirm('Удалить запись? Восстановить нельзя. Файлы скачаны и открываются?')) return;
+      if ((await heldLocks()).includes(lockName(session.id))) return showSaved();
       await deleteSession(session.id);
       showSaved();
     };
@@ -1321,6 +1346,7 @@ async function startPage() {
 
 function prepare() {
   if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) return fatal('Телефон и планшет не подходят. Откройте на компьютере.');
+  if (storageBlocked) return fatal('Браузер запрещает сайту хранить данные. Разрешите cookie и данные сайтов для этой страницы или откройте другой браузер.');
   if (!window.isSecureContext) return fatal('Страница открыта без HTTPS. Откройте по https://.');
   if (!navigator.mediaDevices?.getDisplayMedia || !mimeTypes.length) return fatal('Браузер не записывает экран. Откройте в свежем Chrome, Edge, Firefox или Safari.');
 
