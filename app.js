@@ -2,7 +2,7 @@
 
 const CONFIG = {
   gitlabUrl: 'https://gitlab.qcourse.ru',
-  clientId: '',             // Application ID из GitLab; пусто - вход без GitLab, логин вводится руками
+  clientId: '',             // Application ID из GitLab; пусто - вход без GitLab, по ФИО
   redirectUri: '',          // пусто - адрес самой страницы без параметров
   manualFallback: true,     // пускать по ФИО, если GitLab не отвечает дольше gitlabTimeoutMs
   gitlabTimeoutMs: 120_000,
@@ -211,14 +211,17 @@ async function waitGitlab(step, path, options) {
   }
 }
 
+function showFioForm(reason) {
+  $('fioForm').dataset.reason = reason;
+  $('fioForm').hidden = false;
+}
+
 function offerFio(reason) {
   stopCountdown();
   $('loginError').textContent = CONFIG.manualFallback
     ? 'Войти через GitLab не получилось. Укажите ФИО и продолжайте.'
     : 'GitLab не отвечает. Попробуйте ещё раз позже.';
-  if (!CONFIG.manualFallback) return;
-  $('fioForm').dataset.reason = reason;
-  $('fioForm').hidden = false;
+  if (CONFIG.manualFallback) showFioForm(reason);
 }
 
 // Пробный запрос уже проходил, но сама страница входа могла зависнуть.
@@ -275,8 +278,8 @@ function fioLogin(fio) {
   log('login-without-gitlab', {
     fio,
     reason: $('fioForm').dataset.reason,
-    firstAttempt: new Date(attempt.first).toISOString(),
-    probes: attempt.probes,
+    firstAttempt: attempt && new Date(attempt.first).toISOString(),
+    probes: attempt?.probes || [],
   });
   setUser({ login: fioToLogin(fio), name: fio, auth: 'no-gitlab' });
 }
@@ -343,7 +346,7 @@ function setUser(user) {
 async function initLogin() {
   setStep('login');
   if (!CONFIG.clientId) {
-    $('manualForm').hidden = false;
+    showFioForm('clientId не задан');
     return;
   }
   try {
@@ -1040,10 +1043,6 @@ function init() {
   window.addEventListener('pageshow', e => {
     if (e.persisted && S.step === 'login') location.reload();
   });
-  $('manualForm').onsubmit = e => {
-    e.preventDefault();
-    setUser({ login: $('manualLogin').value.trim(), name: '', auth: 'manual' });
-  };
   $('screenBtn').onclick = e => guarded(e.target, pickScreen);
   $('camBtn').onclick = e => guarded(e.target, pickCamAndMic);
   for (const kind of ['cam', 'mic']) {

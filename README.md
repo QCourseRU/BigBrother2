@@ -9,7 +9,7 @@
    Заголовки `Content-Security-Policy` и `Permissions-Policy` сервера не должны запрещать скрипты, камеру, микрофон,
    захват экрана и запросы к GitLab.
 2. Завести OAuth-приложение (ниже) и вписать Application ID в `CONFIG.clientId` в начале `app.js`.
-   Пустой `clientId` - режим без GitLab: логин вводится руками.
+   Пустой `clientId` - режим без GitLab: сразу вход по ФИО, файлы и журнал как при недоступном GitLab.
 3. Давать студентам ссылку ровно в том виде, в каком она указана в Redirect URI.
 
 Локальная проверка: `python3 -m http.server 8000` в этом каталоге и `http://localhost:8000/`.
