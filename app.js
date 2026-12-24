@@ -50,7 +50,6 @@ const S = {
   memChunks: [],
   pending: new Set(),
   storageError: false,
-  trialDone: false,
   busy: false,
   files: [],
 };
@@ -213,7 +212,7 @@ async function waitGitlab(step, path, options) {
       stopCountdown();
       throw Object.assign(new Error('GitLab не отвечает'), { noAnswer: true });
     }
-    countdown('GitLab не отвечает, пробуем ещё, осталось', true);
+    countdown('GitLab не отвечает, повторяем, осталось', true);
     await sleep(Math.min(3000, timeLeft()));
   }
 }
@@ -226,15 +225,15 @@ function showFioForm(reason) {
 function offerFio(reason) {
   stopCountdown();
   $('loginError').textContent = CONFIG.manualFallback
-    ? 'Войти через GitLab не получилось. Укажите ФИО и продолжайте.'
-    : 'GitLab не отвечает. Попробуйте ещё раз позже.';
+    ? 'Вход через GitLab не удался. Укажите ФИО.'
+    : 'GitLab не отвечает. Повторите позже.';
   if (CONFIG.manualFallback) showFioForm(reason);
 }
 
 // Пробный запрос уже проходил, но сама страница входа могла зависнуть.
 function waitForLoginPage() {
   if (!CONFIG.manualFallback) return;
-  countdown('Если страница входа GitLab не открывается, вход по ФИО появится через');
+  countdown('Вход по ФИО через');
   const timer = setInterval(() => {
     if (S.user || !attempt?.left) return clearInterval(timer);
     if (timeLeft()) return;
@@ -248,7 +247,7 @@ function loginFailed(e) {
   if (e.noAnswer) return offerFio(e.message);
   saveAttempt(null);
   stopCountdown();
-  $('loginError').textContent = `Не удалось войти: ${e.message}. Попробуйте войти ещё раз.`;
+  $('loginError').textContent = `Не удалось войти: ${e.message}. Войдите ещё раз.`;
 }
 
 async function loginClick() {
@@ -443,17 +442,16 @@ async function askScreen() {
 }
 
 function screenErrorText(e) {
-  const permission = isMac
-    ? 'Если окно выбора не появилось или в нём нет экрана: «Системные настройки → Конфиденциальность и безопасность → Запись экрана», включите свой браузер, закройте его через Cmd+Q и откройте страницу снова.'
-    : 'Если окно выбора не появляется, проверьте, не запрещена ли запись экрана в настройках сайта (значок слева от адреса), и перезапустите браузер.';
-  const reason = {
-    NotAllowedError: 'выбор отменён или нет разрешения. Нажмите кнопку ещё раз и выберите весь экран.',
-    NotFoundError: 'браузер не нашёл ни одного экрана.',
-    NotReadableError: 'система не дала записывать экран. Закройте другие программы записи и попробуйте ещё раз.',
-    AbortError: 'захват прервался. Нажмите кнопку ещё раз.',
-    InvalidStateError: 'браузеру нужен ещё один клик. Нажмите кнопку ещё раз.',
-  }[e.name] || `${errText(e)}. Нажмите кнопку ещё раз.`;
-  return `Экран не выбран: ${reason} ${permission} (${e.name})`;
+  const again = isMac
+    ? 'Выберите весь экран. Нет окна выбора - включите браузер в «Системные настройки → Конфиденциальность и безопасность → Запись экрана» и перезапустите его.'
+    : 'Выберите весь экран. Нет окна выбора - перезапустите браузер.';
+  return {
+    NotAllowedError: `Экран не выбран. ${again}`,
+    NotFoundError: `Экран не найден. ${again}`,
+    NotReadableError: 'Экран недоступен. Закройте другие программы записи и выберите снова.',
+    AbortError: 'Захват экрана прервался. Выберите снова.',
+    InvalidStateError: 'Экран не выбран. Нажмите ещё раз.',
+  }[e.name] || `Экран не выбран (${errText(e)}). Нажмите ещё раз.`;
 }
 
 async function pickScreen() {
@@ -469,7 +467,7 @@ async function pickScreen() {
   if (surface && surface !== 'monitor') {
     track.stop();
     log('screen-rejected', { surface });
-    throw new Error(`Выбран${surface === 'browser' ? 'а вкладка браузера' : 'о окно'}, а нужен весь экран. Нажмите кнопку ещё раз и выберите «Весь экран».`);
+    throw new Error(`Выбран${surface === 'browser' ? 'а вкладка' : 'о окно'}. Выберите весь экран.`);
   }
   if (!surface) log('screen-surface-unknown', { label: track.label });
   $('surfaceWarn').hidden = !!surface;
@@ -505,15 +503,15 @@ async function getDevices(kinds) {
 
 function deviceErrorText(kind, e) {
   const system = isMac
-    ? ` Проверьте «Системные настройки → Конфиденциальность и безопасность → ${NAMES[kind]}»: браузер должен быть включён, после этого перезапустите его.`
+    ? ` и в «Системные настройки → Конфиденциальность и безопасность → ${NAMES[kind]}»`
     : isWindows
-      ? ` Проверьте «Параметры → Конфиденциальность → ${NAMES[kind]}»: доступ должен быть разрешён, в том числе классическим приложениям.`
+      ? ` и в «Параметры → Конфиденциальность → ${NAMES[kind]}»`
       : '';
   const reason = {
-    NotAllowedError: 'нет разрешения. Разрешите доступ в настройках сайта (значок у адреса страницы) и нажмите кнопку ещё раз.' + system,
-    NotFoundError: 'устройство не найдено. Проверьте, что оно подключено и не выключено кнопкой или шторкой, и нажмите кнопку ещё раз.' + system,
-    NotReadableError: 'устройство занято или не отвечает. Закройте другие программы и вкладки с камерой и микрофоном (Zoom, Телемост) и нажмите кнопку ещё раз.' + system,
-  }[e.name] || `${errText(e)}. Нажмите кнопку ещё раз.`;
+    NotAllowedError: `нет доступа. Разрешите в настройках сайта${system}.`,
+    NotFoundError: 'не найдено. Подключите устройство и повторите.',
+    NotReadableError: 'занято. Закройте Zoom, Телемост и другие вкладки, повторите.',
+  }[e.name] || `ошибка (${errText(e)}). Повторите.`;
   return `${NAMES[kind]}: ${reason}`;
 }
 
@@ -580,7 +578,7 @@ function updateMeter() {
     silenceLogged = false;
   }
   const quiet = Date.now() - lastSound;
-  $('silence').textContent = quiet > 6000 ? 'Тишина - скажите что-нибудь, полоска должна двигаться' : '';
+  $('silence').textContent = quiet > 6000 ? 'Нет звука, скажите что-нибудь' : '';
   if (S.recording && quiet > 120_000 && !silenceLogged) {
     silenceLogged = true;
     log('mic-silent', { seconds: Math.round(quiet / 1000) });
@@ -687,7 +685,7 @@ function sync() {
 function problem(kind) {
   const track = live(S.tracks[kind]);
   if (!track) return 'нет сигнала';
-  if (S.mutedSince[kind] && Date.now() - S.mutedSince[kind] > CONFIG.muteMs) return 'приостановлено, картинка или звук не поступают';
+  if (S.mutedSince[kind] && Date.now() - S.mutedSince[kind] > CONFIG.muteMs) return 'приостановлено';
   if (!S.recording || kind === 'mic') return '';
   const cur = S.recs[kind];
   if (!cur || cur.rec.state !== 'recording') return 'запись остановилась';
@@ -718,10 +716,10 @@ function refresh() {
     const btn = document.createElement('button');
     btn.textContent = 'Восстановить';
     btn.onclick = () => restore(kind, btn);
-    row.append(`${NAMES[kind]}: ${problem(kind)}. Уже записанное сохранено.`, btn);
+    row.append(`${NAMES[kind]}: ${problem(kind)}. Записанное сохранено.`, btn);
     return row;
   });
-  if (S.storageError) parts.push('Браузер не даёт сохранять запись на диск, она копится в памяти. Не закрывайте вкладку и освободите место.');
+  if (S.storageError) parts.push('Запись не сохраняется на диск. Освободите место, не закрывайте вкладку.');
   $('banner').replaceChildren(...parts);
   $('banner').hidden = !parts.length;
   document.title = broken.length ? '!!! ЗАПИСЬ ПРЕРВАНА' : S.recording ? 'Идёт запись - Биг Брат 2' : 'Биг Брат 2';
@@ -761,8 +759,8 @@ async function checkSpace() {
   try {
     const { quota, usage } = await navigator.storage.estimate();
     const free = quota - usage;
-    $('space').textContent = `Браузеру доступно примерно ${formatBytes(free)}. Час записи занимает около 300 МБ, и ещё столько же нужно для скачивания.`;
-    $('spaceWarn').textContent = `Мало свободного места: браузеру доступно только ${formatBytes(free)}. Освободите место на диске (нужно хотя бы 1 ГБ).`;
+    $('space').textContent = `Свободно ${formatBytes(free)}, на час нужно 600 МБ`;
+    $('spaceWarn').textContent = `Мало места: ${formatBytes(free)}. Освободите хотя бы 1 ГБ.`;
     $('spaceWarn').hidden = free > CONFIG.lowSpaceBytes;
     log('storage', { quota, usage });
   } catch (e) {
@@ -812,7 +810,7 @@ async function trial() {
       return new Blob(chunks, { type: rec.mimeType });
     });
     for (let left = CONFIG.trialMs / 1000; left > 0; left--) {
-      $('trialState').textContent = `Идёт пробная запись, говорите: ${Math.ceil(left)}`;
+      $('trialState').textContent = `Говорите: ${Math.ceil(left)}`;
       await sleep(1000);
     }
     const blobs = await Promise.all(results);
@@ -824,13 +822,12 @@ async function trial() {
     });
     const empty = blobs.some(b => b && !b.size);
     if (empty) throw new Error('получился пустой файл');
-    S.trialDone = true;
     log('trial', { sizes: blobs.map(b => b?.size) });
     $('trialVideos').hidden = false;
-    $('trialState').textContent = 'Посмотрите оба видео: виден весь экран, видно вас, слышен голос.';
+    $('trialState').textContent = 'Проверьте: весь экран, лицо, голос';
   } catch (e) {
     log('trial-error', { error: errText(e) });
-    $('trialState').textContent = `Пробная запись не удалась: ${e.message}. Попробуйте ещё раз или откройте страницу в другом браузере.`;
+    $('trialState').textContent = `Пробная запись не удалась: ${e.message}. Повторите или смените браузер.`;
   }
   S.busy = false;
   refresh();
@@ -838,11 +835,7 @@ async function trial() {
 
 async function start() {
   const missing = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
-  const doubts = [
-    missing.length && `Не работает: ${missing.map(k => NAMES[k].toLowerCase()).join(', ')}.`,
-    !S.trialDone && 'Пробная запись не сделана.',
-  ].filter(Boolean);
-  if (doubts.length && !confirm(doubts.join('\n') + '\nВсё равно начать запись экзамена?')) return;
+  if (missing.length && !confirm(`Не работает: ${missing.map(k => NAMES[k].toLowerCase()).join(', ')}.\nВсё равно начать?`)) return;
 
   const now = new Date();
   const base = `${S.user.login.replace(/[^\w.-]/g, '_')}-${stamp(now)}`;
@@ -862,7 +855,7 @@ async function start() {
 }
 
 async function finish() {
-  if (!confirm('Завершить запись экзамена?')) return;
+  if (!confirm('Завершить запись?')) return;
   $('finishBtn').disabled = true;
   S.recording = false;
   log('stop');
@@ -880,7 +873,7 @@ async function finish() {
     log('load-error', { error: errText(e) });
   }
   S.files = buildFiles({ ...S.session, log: S.log }, chunks.concat(S.memChunks));
-  $('doneTitle').textContent = 'Запись завершена, скачайте файлы';
+  $('doneTitle').textContent = 'Скачайте файлы';
   $('doneBody').hidden = false;
   renderFiles($('files'), S.files);
   downloadFinal();
@@ -929,10 +922,10 @@ async function downloadAll(files) {
 
 async function downloadFinal() {
   $('againBtn').disabled = $('confirmed').disabled = true;
-  $('doneState').textContent = 'Файлы скачиваются по очереди, подождите...';
+  $('doneState').textContent = 'Скачиваем...';
   await downloadAll(S.files);
   $('againBtn').disabled = $('confirmed').disabled = false;
-  $('doneState').textContent = `Должно скачаться файлов: ${S.files.length}. Проверьте «Загрузки».`;
+  $('doneState').textContent = `Файлов в «Загрузках» должно быть: ${S.files.length}`;
 }
 
 function renderFiles(root, files) {
@@ -964,7 +957,7 @@ async function showSaved() {
     const text = document.createElement('div');
     const busy = locks.includes(`exam-recorder-${session.id}`);
     text.textContent = `${session.login}, ${new Date(session.startedAt).toLocaleString('ru')} - `
-      + (busy ? 'открыта в другой вкладке, вернитесь в неё' : session.status === 'done' ? 'завершена' : 'прервана (вкладка была закрыта или упала)');
+      + (busy ? 'открыта в другой вкладке' : session.status === 'done' ? 'завершена' : 'прервана');
     row.append(text);
     if (busy) return row;
     const list = document.createElement('div');
@@ -979,7 +972,7 @@ async function showSaved() {
         renderFiles(list, files);
         await downloadAll(files);
       } catch (e) {
-        alert(`Не удалось прочитать запись: ${errText(e)}`);
+        alert(`Запись не читается: ${errText(e)}`);
       }
       get.disabled = false;
     };
@@ -987,7 +980,7 @@ async function showSaved() {
     del.className = 'danger';
     del.textContent = 'Удалить из браузера';
     del.onclick = async () => {
-      if (!confirm('Удалить эту запись из браузера? Восстановить её будет нельзя. Убедитесь, что файлы скачаны и открываются.')) return;
+      if (!confirm('Удалить запись? Восстановить нельзя. Файлы скачаны и открываются?')) return;
       await deleteSession(session.id);
       showSaved();
     };
@@ -1032,11 +1025,12 @@ function fatal(text) {
 
 function init() {
   showSaved();
-  if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) return fatal('Нужен компьютер: с телефона или планшета записать экран нельзя. Откройте страницу на компьютере с macOS, Windows или Linux.');
-  if (!window.isSecureContext) return fatal('Страница открыта не по HTTPS, браузер не даст доступ к экрану и камере.');
-  if (!navigator.mediaDevices?.getDisplayMedia || !mimeTypes.length) return fatal('Этот браузер не умеет записывать экран. Нужен компьютер и свежая версия Chrome, Edge, Firefox или Safari.');
+  if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) return fatal('Телефон и планшет не подходят. Откройте на компьютере.');
+  if (!window.isSecureContext) return fatal('Страница открыта без HTTPS. Откройте по https://.');
+  if (!navigator.mediaDevices?.getDisplayMedia || !mimeTypes.length) return fatal('Браузер не записывает экран. Откройте в свежем Chrome, Edge, Firefox или Safari.');
 
   $('browserWarn').hidden = !isSafari && mimeTypes[0].includes('webm');
+  $('macHint').hidden = !isMac;
   $('macHint').open = isMac;
   navigator.storage?.persist?.().then(ok => log('persist', { ok }), () => {});
 
@@ -1061,7 +1055,7 @@ function init() {
   $('confirmed').onchange = e => { $('deleteBtn').disabled = $('newBtn').disabled = !e.target.checked; };
   $('newBtn').onclick = () => location.reload();
   $('deleteBtn').onclick = async () => {
-    if (!confirm('Удалить запись из браузера? Останутся только скачанные файлы.')) return;
+    if (!confirm('Удалить запись? Восстановить нельзя.')) return;
     await deleteSession(S.session.id);
     location.reload();
   };

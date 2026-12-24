@@ -248,15 +248,14 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 </header>
 <ol id="steps"><li data-step="login"><span class="n">1</span>Вход</li><li data-step="check"><span class="n">2</span>Проверка</li><li data-step="rec"><span class="n">3</span>Запись</li><li data-step="done"><span class="n">4</span>Скачивание</li></ol>
 
-<noscript><div class="warn">Для записи нужен JavaScript.</div></noscript>
+<noscript><div class="warn">Включите JavaScript.</div></noscript>
 <div id="fatal" class="card error" hidden></div>
-<div id="browserWarn" class="warn" hidden>Этот браузер подходит, но файлы могут быть в формате mp4 вместо webm. Рекомендуется Chrome, Edge или Firefox. Обязательно сделайте пробную запись.</div>
+<div id="browserWarn" class="warn" hidden>Лучше Chrome, Edge или Firefox. Здесь сделайте пробную запись.</div>
 <div id="spaceWarn" class="warn" hidden></div>
 <div id="banner" role="alert" hidden></div>
 
 <section id="saved" class="card" hidden>
-  <h2>В браузере есть прошлые записи</h2>
-  <p class="hint">Скачайте их, если ещё не сделали этого. Новую запись можно начать в любом случае, прошлые она не затронет.</p>
+  <h2>Прошлые записи</h2>
   <div id="savedList"></div>
 </section>
 
@@ -273,15 +272,21 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 
 <section id="s-check" class="card" hidden>
   <h2>Проверка</h2>
-  <p>Видео никуда не отправляется: запись хранится в этом браузере, в конце вы скачаете файлы сами. Не используйте режим инкогнито.</p>
+  <ul>
+    <li>Выберите весь экран, не окно и не вкладку</li>
+    <li>Не приватное окно</li>
+    <li>Запись хранится в браузере, файлы скачаете в конце</li>
+  </ul>
   <div class="row">
     <button id="screenBtn">Выбрать экран</button>
     <button id="camBtn">Включить камеру и микрофон</button>
   </div>
-  <p class="hint">В окне выбора экрана нужна вкладка «Весь экран», а не окно и не вкладка браузера. Если мониторов несколько, выберите тот, на котором решаете задачи.</p>
-  <div id="surfaceWarn" class="warn" hidden>Ваш браузер не сообщает, что именно выбрано. Посмотрите на превью ниже: там должен быть весь экран, а не одно окно. Если это окно, нажмите «Выбрать экран» ещё раз.</div>
-  <details id="macHint" class="hint"><summary>macOS: экран не выбирается или на записи только обои</summary>
-    Откройте «Системные настройки → Конфиденциальность и безопасность → Запись экрана» (в новых версиях «Запись экрана и системного звука»), включите свой браузер, полностью закройте его (Cmd+Q) и откройте эту страницу снова. Там же проверьте разделы «Камера» и «Микрофон».
+  <div id="surfaceWarn" class="warn" hidden>Проверьте превью: должен быть весь экран. Если окно - выберите заново.</div>
+  <details id="macHint" class="hint" hidden><summary>Экран не выбирается или видны только обои</summary>
+    <ul>
+      <li>Системные настройки → Конфиденциальность и безопасность → Запись экрана: включить браузер</li>
+      <li>Перезапустить браузер (Cmd+Q)</li>
+    </ul>
   </details>
   <div class="row">
     <label>Камера: <select id="camSel"></select></label>
@@ -292,7 +297,7 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 
 <section id="s-rec" class="card" hidden>
   <div class="row"><span class="rec-tag" aria-hidden="true">REC</span><span id="timer">00:00:00</span><span id="size"></span></div>
-  <p>Не закрывайте эту вкладку. Можно переключаться в другие окна, запись продолжится.</p>
+  <p>Не закрывайте вкладку. Другие окна открывать можно.</p>
   <button class="danger" id="finishBtn">Завершить запись</button>
 </section>
 
@@ -307,24 +312,28 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 
 <section id="s-trial" class="card" hidden>
   <h2>Пробная запись</h2>
-  <div class="row"><button id="trialBtn">Записать 7 секунд</button><span id="trialState" class="hint">Скажите что-нибудь вслух, потом посмотрите и послушайте результат.</span></div>
+  <div class="row"><button id="trialBtn">Записать 7 секунд</button><span id="trialState" class="hint">Говорите вслух</span></div>
   <div class="videos" id="trialVideos" hidden>
     <video id="t-screen" controls playsinline></video>
     <video id="t-cam" controls playsinline></video>
   </div>
   <p class="hint" id="space"></p>
-  <button class="main" id="startBtn">Начать запись экзамена</button>
+  <button class="main" id="startBtn">Начать запись</button>
 </section>
 
 <section id="s-done" class="card" hidden>
   <h2 id="doneTitle">Готовим файлы...</h2>
   <div id="doneBody" hidden>
-    <p>Файлы сохраняются в «Загрузки». Если браузер спросит разрешение на скачивание нескольких файлов, разрешите. Нужны все файлы из списка.</p>
+    <ul>
+      <li>Разрешите скачивание нескольких файлов</li>
+      <li>Проверьте, что все файлы открываются</li>
+      <li>Только потом удаляйте запись из браузера</li>
+    </ul>
     <div id="files"></div>
     <div class="row"><button class="main" id="againBtn">Скачать всё ещё раз</button><span id="doneState" class="hint"></span></div>
-    <p><label><input type="checkbox" id="confirmed"> Я проверил(а): все файлы лежат в «Загрузках» и открываются</label></p>
+    <p><label><input type="checkbox" id="confirmed"> Все файлы скачаны и открываются</label></p>
     <div class="row"><button class="danger" id="deleteBtn" disabled>Удалить запись из браузера</button><button id="newBtn" disabled>Новая запись</button></div>
-    <p class="hint">Перемотка в скачанном видео может не работать - это нормально, запись целая.</p>
+    <p class="hint">Перемотка может не работать - это нормально.</p>
   </div>
 </section>
 </main>
