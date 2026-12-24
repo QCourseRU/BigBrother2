@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Запись экзамена</title>
+<style>
+:root { color-scheme: light; --red: #c62828; --green: #2e7d32; --blue: #1a56b0; --line: #d5d9e0; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1c1f24; background: #f4f5f7; }
+main { max-width: 960px; margin: 0 auto; padding: 20px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 19px; margin: 0 0 10px; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+#steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 16px 0; }
+#steps li { padding: 4px 14px; border-radius: 16px; background: #e3e6eb; color: #555; }
+#steps li.on { background: var(--blue); color: #fff; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px; margin-bottom: 16px; }
+button { font: inherit; padding: 8px 16px; border: 1px solid var(--blue); border-radius: 6px; background: #fff; color: var(--blue); cursor: pointer; }
+button.main { background: var(--blue); color: #fff; }
+button.danger { border-color: var(--red); color: var(--red); }
+button:disabled { opacity: .45; cursor: default; }
+input[type=text], select { font: inherit; padding: 7px; max-width: 100%; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.warn { background: #fff4d6; border: 1px solid #e0b73c; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+.error { color: var(--red); font-weight: 600; }
+.hint { color: #59606b; font-size: 14px; }
+#banner { background: var(--red); color: #fff; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px; font-size: 20px; font-weight: 600; position: sticky; top: 8px; z-index: 2; }
+#banner button { color: var(--red); border: 0; font-weight: 600; }
+.videos { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; align-items: start; }
+.videos video { width: 100%; background: #111; border-radius: 6px; aspect-ratio: 16/9; object-fit: contain; }
+.videos.small { grid-template-columns: 240px 160px; }
+.meter { height: 14px; background: #e3e6eb; border-radius: 7px; overflow: hidden; flex: 1; min-width: 160px; max-width: 400px; }
+.meter div { height: 100%; width: 0; background: var(--green); }
+.lamp { padding: 4px 12px; border-radius: 6px; color: #fff; background: #777; }
+.lamp.ok { background: var(--green); }
+.lamp.bad { background: var(--red); }
+#timer { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#size { font-variant-numeric: tabular-nums; }
+.file { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.file code { word-break: break-all; flex: 1; min-width: 220px; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>Запись экзамена</h1><span id="who"></span></header>
+<ol id="steps"><li data-step="login">1. Вход</li><li data-step="check">2. Проверка</li><li data-step="rec">3. Запись</li><li data-step="done">4. Скачивание</li></ol>
+
+<noscript><div class="warn">Для записи нужен JavaScript.</div></noscript>
+<div id="fatal" class="card error" hidden></div>
+<div id="browserWarn" class="warn" hidden>Этот браузер подходит, но файлы могут быть в формате mp4 вместо webm. Рекомендуется Chrome, Edge или Firefox. Обязательно сделайте пробную запись.</div>
+<div id="spaceWarn" class="warn" hidden></div>
+<div id="banner" role="alert" hidden></div>
+
+<section id="saved" class="card" hidden>
+  <h2>В браузере есть прошлые записи</h2>
+  <p class="hint">Скачайте их, если ещё не сделали этого. Новую запись можно начать в любом случае, прошлые она не затронет.</p>
+  <div id="savedList"></div>
+</section>
+
+<section id="s-login" class="card" hidden>
+  <h2>Вход</h2>
+  <p class="error" id="loginError"></p>
+  <button class="main" id="oauthBtn" hidden>Войти через GitLab</button>
+  <p id="loginStatus" role="status"></p>
+  <form id="fioForm" class="row" hidden>
+    <label>ФИО: <input type="text" id="fio" size="40" required maxlength="150" autocomplete="name"></label>
+    <button class="main">Продолжить без GitLab</button>
+  </form>
+  <form id="manualForm" class="row" hidden>
+    <label>Логин в GitLab: <input type="text" id="manualLogin" required pattern="[A-Za-z0-9_.\-]+" title="латинские буквы, цифры, точка, дефис, подчёркивание" autocomplete="username"></label>
+    <button class="main">Продолжить</button>
+  </form>
+</section>
+
+<section id="s-check" class="card" hidden>
+  <h2>Проверка</h2>
+  <p>Видео никуда не отправляется: запись хранится в этом браузере, в конце вы скачаете файлы сами. Не используйте режим инкогнито.</p>
+  <div class="row">
+    <button id="screenBtn">Выбрать экран</button>
+    <button id="camBtn">Включить камеру и микрофон</button>
+  </div>
+  <p class="hint">В окне выбора экрана нужна вкладка «Весь экран», а не окно и не вкладка браузера. Если мониторов несколько, выберите тот, на котором решаете задачи.</p>
+  <div id="surfaceWarn" class="warn" hidden>Ваш браузер не сообщает, что именно выбрано. Посмотрите на превью ниже: там должен быть весь экран, а не одно окно. Если это окно, нажмите «Выбрать экран» ещё раз.</div>
+  <details id="macHint" class="hint"><summary>macOS: экран не выбирается или на записи только обои</summary>
+    Откройте «Системные настройки → Конфиденциальность и безопасность → Запись экрана» (в новых версиях «Запись экрана и системного звука»), включите свой браузер, полностью закройте его (Cmd+Q) и откройте эту страницу снова. Там же проверьте разделы «Камера» и «Микрофон».
+  </details>
+  <div class="row">
+    <label>Камера: <select id="camSel"></select></label>
+    <label>Микрофон: <select id="micSel"></select></label>
+  </div>
+  <p class="error" id="checkError"></p>
+</section>
+
+<section id="s-rec" class="card" hidden>
+  <div class="row"><span id="timer">00:00:00</span><span id="size"></span></div>
+  <p>Не закрывайте эту вкладку. Можно переключаться в другие окна, запись продолжится.</p>
+  <button class="danger" id="finishBtn">Завершить запись</button>
+</section>
+
+<section id="preview" class="card" hidden>
+  <div class="row"><span class="lamp" id="lamp-screen">Экран</span><span class="lamp" id="lamp-cam">Камера</span><span class="lamp" id="lamp-mic">Микрофон</span>
+    <div class="meter"><div id="level"></div></div><span class="hint" id="silence"></span></div>
+  <div class="videos" id="videos">
+    <video id="v-screen" muted autoplay playsinline></video>
+    <video id="v-cam" muted autoplay playsinline></video>
+  </div>
+</section>
+
+<section id="s-trial" class="card" hidden>
+  <h2>Пробная запись</h2>
+  <div class="row"><button id="trialBtn">Записать 7 секунд</button><span id="trialState" class="hint">Скажите что-нибудь вслух, потом посмотрите и послушайте результат.</span></div>
+  <div class="videos" id="trialVideos" hidden>
+    <video id="t-screen" controls playsinline></video>
+    <video id="t-cam" controls playsinline></video>
+  </div>
+  <p class="hint" id="space"></p>
+  <button class="main" id="startBtn">Начать запись экзамена</button>
+</section>
+
+<section id="s-done" class="card" hidden>
+  <h2 id="doneTitle">Готовим файлы...</h2>
+  <div id="doneBody" hidden>
+    <p>Файлы сохраняются в «Загрузки». Если браузер спросит разрешение на скачивание нескольких файлов, разрешите. Нужны все файлы из списка.</p>
+    <div id="files"></div>
+    <div class="row"><button class="main" id="againBtn">Скачать всё ещё раз</button><span id="doneState" class="hint"></span></div>
+    <p><label><input type="checkbox" id="confirmed"> Я проверил(а): все файлы лежат в «Загрузках» и открываются</label></p>
+    <div class="row"><button class="danger" id="deleteBtn" disabled>Удалить запись из браузера</button><button id="newBtn" disabled>Новая запись</button></div>
+    <p class="hint">Перемотка в скачанном видео может не работать - это нормально, запись целая.</p>
+  </div>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
