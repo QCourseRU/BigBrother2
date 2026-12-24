@@ -797,6 +797,7 @@ function refresh() {
   $('trialBtn').disabled = S.busy || !live(S.tracks.screen) && !live(S.tracks.cam);
   $('startBtn').disabled = S.busy || !live(S.tracks.screen)
     || !CONFIG.allowMissingDevices && !(live(S.tracks.cam) && live(S.tracks.mic));
+  showCheck();
 
   const broken = S.recording && !S.starting ? S.expected.filter(problem) : [];
   const key = broken.map(k => k + problem(k)).join() + S.storageError;
@@ -1195,6 +1196,68 @@ async function showSaved() {
   $('saved').hidden = !sessions.length;
 }
 
+// ---------- шаг «Проверка»: действия по очереди ----------
+
+const check = { asked: false, skip: false, seen: 1, cur: 0 };
+const WITHOUT = { cam: 'камеры', mic: 'микрофона' };
+
+function placePreview(inCheck) {
+  $('preview').hidden ||= inCheck;
+  const videos = STREAMS.map(s => $(`v-${s}`));
+  if (inCheck === (videos[0].parentNode !== $('videos'))) return;
+  const meter = $('level').parentNode;
+  if (inCheck) {
+    STREAMS.forEach((s, i) => $(`shot-${s}`).append(videos[i]));
+    $('micRow').append(meter);
+    $('devs').after($('signalWarn'));
+  } else {
+    $('videos').append(...videos);
+    $('preview').firstElementChild.append(meter);
+    $('videos').before($('signalWarn'));
+  }
+  for (const v of videos) if (v.srcObject) v.play().catch(() => {});
+}
+
+function showCheck() {
+  if (S.step !== 'check') return;
+  const on = { screen: !!live(S.tracks.screen), cam: !!live(S.tracks.cam), mic: !!live(S.tracks.mic) };
+  const missing = ['cam', 'mic'].filter(k => !on[k]);
+  const cur = !on.screen ? 1 : missing.length && !check.skip ? 2 : 3;
+  check.seen = Math.max(check.seen, cur);
+  const done = [on.screen, !missing.length, false];
+  ['st-screen', 'st-dev', 's-trial'].forEach((id, i) => {
+    const state = i + 1 > check.seen ? 'todo' : i + 1 === cur ? 'now' : done[i] ? 'done' : '';
+    $(id).className = `card stage ${state}`;
+  });
+
+  $('shot-screen').hidden = !on.screen;
+  if (!on.screen) $('surfaceWarn').hidden = true;
+  $('screenBtn').textContent = on.screen ? 'Выбрать другой' : 'Выбрать экран';
+  $('screenBtn').classList.toggle('main', cur === 1);
+
+  $('shot-cam').hidden = !on.cam;
+  $('devs').hidden = missing.length === 2;
+  $('devHint').hidden = check.asked || missing.length < 2;
+  for (const kind of ['cam', 'mic']) {
+    const bad = problem(kind);
+    $(`ck-${kind}`).className = `lamp ${bad ? 'bad' : 'ok'}`;
+    $(`ck-${kind}`).textContent = NAMES[kind] + (bad ? ` - ${bad}` : '');
+  }
+  $('camBtn').hidden = !missing.length;
+  $('camBtn').textContent = check.asked ? 'Повторить' : 'Включить камеру и микрофон';
+  $('camBtn').classList.toggle('main', cur === 2);
+  $('skipBtn').hidden = !(check.asked && missing.length && !check.skip && CONFIG.allowMissingDevices);
+  $('skipBtn').textContent = `Продолжить без ${missing.map(k => WITHOUT[k]).join(' и ')}`;
+  $('startBtn').classList.toggle('main', cur === 3);
+
+  if (cur === check.cur) return;
+  check.cur = cur;
+  $('macHint').open = cur === 1;
+  const btn = [$('screenBtn'), $('camBtn'), $('startBtn')][cur - 1];
+  btn.focus({ preventScroll: true });
+  btn.closest('.stage').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
 // ---------- страница ----------
 
 function setStep(step) {
@@ -1204,6 +1267,7 @@ function setStep(step) {
   $('s-trial').hidden = step !== 'check';
   $('preview').hidden = step !== 'check' && step !== 'rec';
   $('videos').classList.toggle('small', step === 'rec');
+  placePreview(step === 'check');
   if (step === 'rec' || step === 'done') $('saved').hidden = true;
   clearInterval(signalTimer);
   showSignals({ cam: '', mic: '' });
@@ -1215,15 +1279,16 @@ function setStep(step) {
   refresh();
 }
 
-async function guarded(btn, fn) {
-  $('checkError').textContent = '';
+async function guarded(btn, fn, error = $('checkError')) {
+  error.textContent = '';
   btn.disabled = true;
   try {
     await fn();
   } catch (e) {
-    $('checkError').textContent = e.message;
+    error.textContent = e.message;
   }
   btn.disabled = false;
+  if (document.activeElement === document.body) btn.focus({ preventScroll: true });
   refresh();
 }
 
@@ -1269,12 +1334,20 @@ function prepare() {
   window.addEventListener('pageshow', e => {
     if (e.persisted && S.step === 'login') location.reload();
   });
-  $('screenBtn').onclick = e => guarded(e.target, pickScreen);
-  $('camBtn').onclick = e => guarded(e.target, pickCamAndMic);
+  $('screenBtn').onclick = e => guarded(e.target, pickScreen, $('screenError'));
+  $('camBtn').onclick = e => guarded(e.target, () => {
+    const kinds = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
+    return pickCamAndMic(kinds.length ? kinds : undefined).finally(() => { check.asked = true; });
+  }, $('devError'));
+  $('skipBtn').onclick = () => {
+    check.skip = true;
+    $('devError').textContent = '';
+    refresh();
+  };
   for (const kind of ['cam', 'mic']) {
-    $(`${kind}Sel`).onchange = e => guarded(e.target, () => getDevices([kind]).catch(err => { throw new Error(deviceErrorText(kind, err)); }));
+    $(`${kind}Sel`).onchange = e => guarded(e.target, () => getDevices([kind]).catch(err => { throw new Error(deviceErrorText(kind, err)); }), $('devError'));
   }
-  $('trialBtn').onclick = trial;
+  $('trialBtn').onclick = () => trial().then(() => $('trialVideos').scrollIntoView({ block: 'nearest' }));
   $('startBtn').onclick = e => guarded(e.target, start);
   $('finishBtn').onclick = finish;
   $('againBtn').onclick = downloadFinal;

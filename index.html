@@ -180,6 +180,29 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
 .meter div { height: 100%; width: 0; background: var(--green-fill); border-radius: 6px; }
 #preview > .row { margin-top: 0; }
 
+.memo { margin: 0 0 12px; }
+.stage h2 { display: flex; align-items: center; gap: 10px; margin: 0; }
+.stage .n { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line-strong); color: var(--muted); font: 700 14px/1 var(--mono); }
+.stage.now { box-shadow: inset 4px 0 0 var(--ink), var(--shadow); }
+.stage.now .n { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.stage.done .n { border-color: var(--green-fill); color: var(--green); background: var(--green-soft); font-size: 0; }
+.stage.done .n::before { content: ""; width: 14px; height: 14px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 7.5l3 3 6-7'/%3E%3C/svg%3E"); }
+.stage.todo { padding-top: 14px; padding-bottom: 14px; background: none; box-shadow: none; }
+.stage.todo h2 { color: var(--muted); font-size: 17px; font-weight: 500; }
+.stage.todo .stage-in { display: none; }
+.stage-in { margin-top: 14px; }
+.stage-in > :first-child, .stage-main > :first-child { margin-top: 0; }
+.stage-in > :last-child, .stage-main > :last-child, .stage-main > .row:has(+ [hidden]:last-child) { margin-bottom: 0; }
+.stage-in.split { display: flex; flex-wrap: wrap; gap: 16px 20px; align-items: flex-start; }
+.stage-main { flex: 1 1 280px; min-width: 0; }
+.stage-main > p.error { margin-top: 0; }
+.shot { flex: 0 1 320px; min-width: 0; }
+#shot-cam { flex-basis: 200px; }
+.shot video { display: block; width: 100%; background: #08090b; border: 1px solid var(--line); border-radius: 10px; aspect-ratio: 16/9; object-fit: contain; }
+.stage select { margin-left: 0; min-width: 0; }
+.stage select:not(:has(option + option)) { display: none; }
+#trialVideos { max-width: 640px; }
+
 .videos { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; margin-top: 16px; }
 .videos video { width: 100%; background: #08090b; border: 1px solid var(--line); border-radius: 10px; aspect-ratio: 16/9; object-fit: contain; }
 .videos.small { grid-template-columns: 240px 160px; }
@@ -282,29 +305,53 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
   </form>
 </section>
 
-<section id="s-check" class="card" hidden>
-  <h2>Проверка</h2>
-  <ul>
-    <li>Выберите весь экран, не окно и не вкладку</li>
-    <li>Не приватное окно</li>
-    <li>Запись хранится в браузере, файлы скачаете в конце</li>
-  </ul>
-  <div class="row">
-    <button id="screenBtn">Выбрать экран</button>
-    <button id="camBtn">Включить камеру и микрофон</button>
+<section id="s-check" hidden>
+  <p class="hint memo">Не приватное окно. Запись хранится в браузере, файлы скачаете в конце.</p>
+  <div class="card stage" id="st-screen">
+    <h2><span class="n">1</span>Экран</h2>
+    <div class="stage-in split">
+      <div class="shot" id="shot-screen" hidden></div>
+      <div class="stage-main">
+        <p class="hint" id="screenHint">Весь экран, не окно и не вкладку</p>
+        <div id="surfaceWarn" class="warn" hidden>Проверьте превью: должен быть весь экран. Если окно - выберите заново.</div>
+        <p class="error" id="screenError"></p>
+        <div class="row"><button id="screenBtn">Выбрать экран</button></div>
+        <details id="macHint" class="hint" hidden><summary>Экран не выбирается или видны только обои</summary>
+          <ul>
+            <li>Системные настройки → Конфиденциальность и безопасность → Запись экрана: включить браузер</li>
+            <li>Перезапустить браузер (Cmd+Q)</li>
+          </ul>
+        </details>
+      </div>
+    </div>
   </div>
-  <div id="surfaceWarn" class="warn" hidden>Проверьте превью: должен быть весь экран. Если окно - выберите заново.</div>
-  <details id="macHint" class="hint" hidden><summary>Экран не выбирается или видны только обои</summary>
-    <ul>
-      <li>Системные настройки → Конфиденциальность и безопасность → Запись экрана: включить браузер</li>
-      <li>Перезапустить браузер (Cmd+Q)</li>
-    </ul>
-  </details>
-  <div class="row">
-    <label>Камера: <select id="camSel"></select></label>
-    <label>Микрофон: <select id="micSel"></select></label>
+  <div class="card stage" id="st-dev">
+    <h2><span class="n">2</span>Камера и микрофон</h2>
+    <div class="stage-in split">
+      <div class="shot" id="shot-cam" hidden></div>
+      <div class="stage-main">
+        <p class="hint" id="devHint">Разрешите доступ в окне браузера</p>
+        <div id="devs" hidden>
+          <div class="row"><span class="lamp" id="ck-cam">Камера</span><select id="camSel" aria-label="Камера"></select></div>
+          <div class="row" id="micRow"><span class="lamp" id="ck-mic">Микрофон</span><select id="micSel" aria-label="Микрофон"></select></div>
+        </div>
+        <p class="error" id="devError"></p>
+        <div class="row"><button id="camBtn">Включить камеру и микрофон</button><button id="skipBtn" hidden></button></div>
+      </div>
+    </div>
   </div>
-  <p class="error" id="checkError"></p>
+  <div class="card stage" id="s-trial" hidden>
+    <h2><span class="n">3</span>Запись</h2>
+    <div class="stage-in">
+      <div class="row"><button id="startBtn">Начать запись</button><button id="trialBtn">Пробная запись 7 секунд</button><span id="trialState" class="hint">необязательно</span></div>
+      <p class="error" id="checkError"></p>
+      <div class="videos" id="trialVideos" hidden>
+        <video id="t-screen" controls playsinline></video>
+        <video id="t-cam" controls playsinline></video>
+      </div>
+      <p class="hint" id="space"></p>
+    </div>
+  </div>
 </section>
 
 <section id="s-rec" class="card" hidden>
@@ -321,17 +368,6 @@ p.error:not(:empty) { background: var(--red-soft); border: 1px solid var(--red-l
     <video id="v-screen" muted autoplay playsinline></video>
     <video id="v-cam" muted autoplay playsinline></video>
   </div>
-</section>
-
-<section id="s-trial" class="card" hidden>
-  <h2>Пробная запись</h2>
-  <div class="row"><button id="trialBtn">Записать 7 секунд</button><span id="trialState" class="hint">Говорите вслух</span></div>
-  <div class="videos" id="trialVideos" hidden>
-    <video id="t-screen" controls playsinline></video>
-    <video id="t-cam" controls playsinline></video>
-  </div>
-  <p class="hint" id="space"></p>
-  <button class="main" id="startBtn">Начать запись</button>
 </section>
 
 <section id="s-done" class="card" hidden>
