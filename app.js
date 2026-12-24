@@ -932,14 +932,14 @@ async function trial() {
 
 async function start() {
   const missing = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
-  if (missing.length && !confirm(`Не работает: ${missing.map(k => NAMES[k].toLowerCase()).join(', ')}.\nВсё равно начать?`)) return;
+  if (missing.some(k => !check.skip.includes(k)) && !confirm(`Не работает: ${missing.map(k => NAMES[k].toLowerCase()).join(', ')}.\nВсё равно начать?`)) return;
 
   const now = new Date();
   const base = `${S.user.login.replace(/[^\w.-]/g, '_')}-${stamp(now)}`;
   S.session = { id: base, login: S.user.login, name: S.user.name, auth: S.user.auth, base, startedAt: +now, status: 'recording' };
   takeLock(base);
   S.expected = ['screen', 'cam', 'mic'].filter(k => !missing.includes(k));
-  log('start', { userAgent: navigator.userAgent, missing, warnings: Object.values(S.signals).filter(Boolean), screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, multiMonitor: window.screen.isExtended, mimeTypes });
+  log('start', { userAgent: navigator.userAgent, missing, skipped: missing.filter(k => check.skip.includes(k)), warnings: Object.values(S.signals).filter(Boolean), screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, multiMonitor: window.screen.isExtended, mimeTypes });
   await beginRecording();
 }
 
@@ -1198,7 +1198,7 @@ async function showSaved() {
 
 // ---------- шаг «Проверка»: действия по очереди ----------
 
-const check = { asked: false, skip: false, seen: 1, cur: 0 };
+const check = { asked: false, skip: [], seen: 1, cur: 0 };
 const WITHOUT = { cam: 'камеры', mic: 'микрофона' };
 
 function placePreview(inCheck) {
@@ -1222,7 +1222,9 @@ function showCheck() {
   if (S.step !== 'check') return;
   const on = { screen: !!live(S.tracks.screen), cam: !!live(S.tracks.cam), mic: !!live(S.tracks.mic) };
   const missing = ['cam', 'mic'].filter(k => !on[k]);
-  const cur = !on.screen ? 1 : missing.length && !check.skip ? 2 : 3;
+  const unskipped = missing.filter(k => !check.skip.includes(k));
+  const without = missing.map(k => WITHOUT[k]).join(' и ');
+  const cur = !on.screen ? 1 : unskipped.length ? 2 : 3;
   check.seen = Math.max(check.seen, cur);
   const done = [on.screen, !missing.length, false];
   ['st-screen', 'st-dev', 's-trial'].forEach((id, i) => {
@@ -1246,8 +1248,10 @@ function showCheck() {
   $('camBtn').hidden = !missing.length;
   $('camBtn').textContent = check.asked ? 'Повторить' : 'Включить камеру и микрофон';
   $('camBtn').classList.toggle('main', cur === 2);
-  $('skipBtn').hidden = !(check.asked && missing.length && !check.skip && CONFIG.allowMissingDevices);
-  $('skipBtn').textContent = `Продолжить без ${missing.map(k => WITHOUT[k]).join(' и ')}`;
+  $('skipBtn').hidden = !(check.asked && unskipped.length && CONFIG.allowMissingDevices);
+  $('skipBtn').textContent = `Продолжить без ${without}`;
+  $('skipWarn').hidden = !missing.length || !!unskipped.length;
+  $('skipWarn').textContent = `Запись пойдёт без ${without}`;
   $('startBtn').classList.toggle('main', cur === 3);
 
   if (cur === check.cur) return;
@@ -1340,7 +1344,7 @@ function prepare() {
     return pickCamAndMic(kinds.length ? kinds : undefined).finally(() => { check.asked = true; });
   }, $('devError'));
   $('skipBtn').onclick = () => {
-    check.skip = true;
+    check.skip = ['cam', 'mic'].filter(k => !live(S.tracks[k]));
     $('devError').textContent = '';
     refresh();
   };
