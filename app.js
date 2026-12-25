@@ -25,6 +25,8 @@ const CONFIG = {
   muteMs: 10_000,
   lowSpaceBytes: 1e9,
   resumeMaxAgeMs: 3 * 3600_000, // более старые прерванные записи не предлагать продолжить
+  keepSessions: 2,              // при старте новой записи более старые удаляются из браузера,
+  keepMinAgeMs: 24 * 3600_000,  // но только если им больше суток
   signal: { // предупреждения на шаге «Проверка»
     everyMs: 2000,
     checks: 4,        // столько плохих проверок подряд до предупреждения
@@ -958,6 +960,7 @@ async function start() {
   const base = `${S.user.login.replace(/[^\w.-]/g, '_')}-${stamp(now)}`;
   S.session = { id: base, login: S.user.login, name: S.user.name, auth: S.user.auth, base, startedAt: +now, status: 'recording' };
   takeLock(base);
+  pruneOld();
   S.expected = ['screen', 'cam', 'mic'].filter(k => !missing.includes(k));
   log('start', { userAgent: navigator.userAgent, missing, skipped: missing.filter(k => check.skip.includes(k)), warnings: Object.values(S.signals).filter(Boolean), screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, multiMonitor: window.screen.isExtended, mimeTypes });
   await beginRecording();
@@ -1019,7 +1022,8 @@ async function findInterrupted() {
 function offerResume(found) {
   const { session, last } = found;
   setStep('login');
-  $('s-login').hidden = $('saved').hidden = true;
+  $('s-login').hidden = true;
+  showHistory(false);
   $('resumeTitle').textContent = `Запись прервана в ${new Date(last).toLocaleTimeString('ru')}`;
   $('resumeWho').textContent = session.name || session.login;
   $('resume').hidden = false;
@@ -1042,7 +1046,7 @@ function offerResume(found) {
     releaseLock = null;
     $('resume').hidden = true;
     log('resume-declined', { id: session.id });
-    showSaved();
+    showSaved().then(sessions => showHistory(sessions.length > 0));
     initLogin();
   };
 }
@@ -1105,7 +1109,10 @@ async function finish() {
   $('doneTitle').textContent = chunks ? 'Скачайте файлы' : 'Запись не читается из браузера. Скачайте, что есть, обновите страницу и скачайте из «Прошлых записей».';
   $('doneBody').hidden = false;
   renderFiles($('files'), S.files);
-  downloadFinal();
+  $('doneState').textContent = `Файлов: ${S.files.length}`;
+  sessionStorage.removeItem('historySkip');
+  releaseLock?.();
+  releaseLock = null;
 }
 
 // ---------- файлы ----------
@@ -1132,93 +1139,104 @@ function buildFiles(session, chunks) {
   return files;
 }
 
-function download(file) {
-  file.url ??= URL.createObjectURL(file.blob);
-  const a = document.createElement('a');
-  a.href = file.url;
-  a.download = file.name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-}
-
-async function downloadAll(files) {
-  for (const file of files) {
-    download(file);
-    await sleep(1500);
-  }
-}
-
-async function downloadFinal() {
-  $('againBtn').disabled = $('confirmed').disabled = true;
-  $('doneState').textContent = 'Скачиваем...';
-  await downloadAll(S.files);
-  $('againBtn').disabled = $('confirmed').disabled = false;
-  $('doneState').textContent = `Файлов в «Загрузках» должно быть: ${S.files.length}`;
-}
-
 function renderFiles(root, files) {
   root.replaceChildren(...files.map(file => {
+    file.url ??= URL.createObjectURL(file.blob);
     const row = document.createElement('div');
     row.className = 'file';
-    const name = document.createElement('code');
-    name.textContent = file.name;
-    const btn = document.createElement('button');
-    btn.textContent = 'Скачать ещё раз';
-    btn.onclick = () => download(file);
-    row.append(name, formatBytes(file.blob.size), btn);
+    const a = document.createElement('a');
+    a.href = file.url;
+    a.download = file.name;
+    a.textContent = file.name;
+    row.append(a, formatBytes(file.blob.size));
     return row;
   }));
 }
 
+// ---------- история ----------
+
+let savedRun = 0;
+
 async function showSaved() {
+  const run = ++savedRun;
   let sessions;
   try {
     sessions = await dbRun('sessions', 'readonly', s => s.getAll());
   } catch (e) {
     storageFailed(e);
     refresh();
-    return;
+    $('savedList').textContent = `Записи не читаются: ${errText(e)}`;
+    return [];
   }
   const locks = await heldLocks();
-  $('savedList').replaceChildren(...sessions.map(session => {
+  if (run !== savedRun) return sessions;
+  sessions.sort((a, b) => b.startedAt - a.startedAt);
+  const time = t => new Date(t).toLocaleString('ru');
+  const rows = sessions.map(session => {
     const row = document.createElement('div');
     const text = document.createElement('div');
-    const busy = locks.includes(lockName(session.id));
-    text.textContent = `${session.login}, ${new Date(session.startedAt).toLocaleString('ru')} - `
-      + (busy ? 'открыта в другой вкладке' : session.status === 'done' ? 'завершена' : 'прервана');
+    const busy = session.status !== 'done' && session.id !== S.session?.id && locks.includes(lockName(session.id));
+    const who = session.name && session.name !== session.login ? `${session.name} (${session.login})` : session.login;
+    const title = `${who}, ${time(session.startedAt)}${session.finishedAt ? ` - ${time(session.finishedAt)}` : ''} - `
+      + (session.status === 'done' ? 'завершена' : busy ? 'идёт в другой вкладке' : 'прервана');
+    text.textContent = title;
     row.append(text);
-    if (busy) return row;
+    if (busy) return { row };
     const list = document.createElement('div');
+    list.textContent = 'Готовим файлы...';
     const buttons = document.createElement('div');
     buttons.className = 'row';
-    const get = document.createElement('button');
-    get.textContent = 'Скачать';
-    get.onclick = async () => {
-      get.disabled = true;
-      try {
-        const files = buildFiles(session, await loadChunks(session.id));
-        renderFiles(list, files);
-        await downloadAll(files);
-      } catch (e) {
-        alert(`Запись не читается: ${errText(e)}`);
-      }
-      get.disabled = false;
-    };
     const del = document.createElement('button');
     del.className = 'danger';
     del.textContent = 'Удалить из браузера';
     del.onclick = async () => {
       if (!confirm('Удалить запись? Восстановить нельзя. Файлы скачаны и открываются?')) return;
-      if ((await heldLocks()).includes(lockName(session.id))) return showSaved();
+      if (session.status !== 'done' && (await heldLocks()).includes(lockName(session.id))) return showSaved();
       await deleteSession(session.id);
       showSaved();
     };
-    buttons.append(get, del);
+    buttons.append(del);
     row.append(buttons, list);
-    return row;
-  }));
-  $('saved').hidden = !sessions.length;
+    return { row, session, list, text, title };
+  });
+  if (rows.length) $('savedList').replaceChildren(...rows.map(r => r.row));
+  else $('savedList').textContent = 'Записей нет';
+  (async () => {
+    for (const { session, list, text, title } of rows) {
+      if (!list) continue;
+      try {
+        const chunks = await loadChunks(session.id);
+        if (run !== savedRun) return;
+        const files = buildFiles(session, chunks);
+        renderFiles(list, files);
+        text.textContent = `${title}, ${formatBytes(files.reduce((sum, f) => sum + f.blob.size, 0))}`;
+      } catch (e) {
+        list.textContent = `Запись не читается: ${errText(e)}`;
+      }
+    }
+  })();
+  return sessions;
+}
+
+function showHistory(on) {
+  document.body.classList.toggle('history', on);
+  $('saved').hidden = !on;
+  $('historyBtn').textContent = on ? 'Назад' : 'История';
+  if (on) scrollTo(0, 0);
+}
+
+async function pruneOld() {
+  try {
+    const sessions = await dbRun('sessions', 'readonly', s => s.getAll());
+    const locks = await heldLocks();
+    const now = Date.now();
+    const old = sessions.sort((a, b) => b.startedAt - a.startedAt).slice(CONFIG.keepSessions)
+      .filter(s => s.id !== S.session?.id && now - (s.finishedAt || s.startedAt) > CONFIG.keepMinAgeMs && !locks.includes(lockName(s.id)));
+    for (const s of old) await deleteSession(s.id);
+    if (old.length) log('old-deleted', { sessions: old.map(s => ({ id: s.id, status: s.status })) });
+  } catch (e) {
+    log('prune-error', { error: errText(e) });
+  }
 }
 
 // ---------- шаг «Проверка»: действия по очереди ----------
@@ -1297,7 +1315,8 @@ function setStep(step) {
   $('preview').hidden = step !== 'check' && step !== 'rec';
   $('videos').classList.toggle('small', step === 'rec');
   placePreview(step === 'check');
-  if (step === 'rec' || step === 'done') $('saved').hidden = true;
+  $('historyBtn').hidden = step === 'rec';
+  if (step === 'rec') showHistory(false);
   clearInterval(signalTimer);
   showSignals({ cam: '', mic: '' });
   if (step === 'check') {
@@ -1327,9 +1346,19 @@ function fatal(text) {
 }
 
 function init() {
+  $('historyBtn').onclick = () => {
+    const on = $('saved').hidden;
+    if (on) showSaved();
+    showHistory(on);
+  };
+  $('historyNew').onclick = () => {
+    sessionStorage.setItem('historySkip', '1');
+    if (S.step === 'done') location.reload();
+    else showHistory(false);
+  };
   prepare();
   if ($('fatal').hidden) startPage();
-  else showSaved();
+  else showSaved().then(() => showHistory(true));
 }
 
 async function startPage() {
@@ -1340,7 +1369,8 @@ async function startPage() {
     log('resume-check-error', { error: errText(e) });
   }
   if (found) return offerResume(found);
-  showSaved();
+  const sessions = await Promise.race([showSaved(), sleep(3000)]) || [];
+  if (sessions.some(s => s.status === 'done') && !sessionStorage.getItem('historySkip')) showHistory(true);
   initLogin();
 }
 
@@ -1380,9 +1410,11 @@ function prepare() {
   $('trialBtn').onclick = () => trial().then(() => $('trialVideos').scrollIntoView({ block: 'nearest' }));
   $('startBtn').onclick = e => guarded(e.target, start);
   $('finishBtn').onclick = finish;
-  $('againBtn').onclick = downloadFinal;
   $('confirmed').onchange = e => { $('deleteBtn').disabled = $('newBtn').disabled = !e.target.checked; };
-  $('newBtn').onclick = () => location.reload();
+  $('newBtn').onclick = () => {
+    sessionStorage.setItem('historySkip', '1');
+    location.reload();
+  };
   $('deleteBtn').onclick = async () => {
     if (!confirm('Удалить запись? Восстановить нельзя.')) return;
     await deleteSession(S.session.id);
