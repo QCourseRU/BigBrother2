@@ -1105,7 +1105,7 @@ async function finish() {
     }
   }
   const stored = new Set((chunks || []).map(chunkKey));
-  S.files = buildFiles({ ...S.session, log: S.log }, (chunks || []).concat(S.memChunks.filter(c => !stored.has(chunkKey(c)))));
+  S.files = await buildFiles({ ...S.session, log: S.log }, (chunks || []).concat(S.memChunks.filter(c => !stored.has(chunkKey(c)))));
   $('doneTitle').textContent = chunks ? 'Скачайте файлы' : 'Запись не читается из браузера. Скачайте, что есть, обновите страницу и скачайте из «Истории».';
   $('doneBody').hidden = false;
   renderFiles($('files'), S.files);
@@ -1115,9 +1115,150 @@ async function finish() {
   releaseLock = null;
 }
 
+// ---------- длительность webm ----------
+
+// MediaRecorder не знает длительность заранее: Chrome не пишет её в заголовок, Firefox пишет 0.
+const EBML = {
+  head: 0x1A45DFA3, segment: 0x18538067, seekHead: 0x114D9B74, info: 0x1549A966, scale: 0x2AD7B1, duration: 0x4489,
+  cluster: 0x1F43B675, time: 0xE7, group: 0xA0, block: 0xA1, simpleBlock: 0xA3, crc: 0xBF, empty: 0xEC,
+};
+const CLUSTER_PARTS = [0xEC, 0xBF, 0xA7, 0xAB, 0x5854, 0x9B, 0xFA, 0xFB, 0xFD, 0xA4, 0x75A1, 0x75A2, 0x1C53BB6B, 0x1254C367];
+
+function vint(b, pos, maxLen, isId) {
+  const len = Math.clz32(b[pos]) - 23;
+  if (len > maxLen || pos + len > b.length) return null;
+  let value = isId ? b[pos] : b[pos] & (0xFF >> len);
+  for (let i = 1; i < len; i++) value = value * 256 + b[pos + i];
+  return { value: !isId && value === 2 ** (7 * len) - 1 ? Infinity : value, len };
+}
+
+function element(b, pos) {
+  const id = vint(b, pos, 4, true);
+  const size = id && vint(b, pos + id.len, 8, false);
+  if (!size) return null;
+  const data = pos + id.len + size.len;
+  return { id: id.value, size: size.value, sizeLen: size.len, start: pos, data, end: data + size.value };
+}
+
+const uint = (b, el) => b.subarray(el.data, el.end).reduce((n, x) => n * 256 + x, 0);
+
+function readWebmHeader(b, fileSize) {
+  const bad = what => { throw new Error(`заголовок webm: ${what}`); };
+  const head = element(b, 0);
+  if (head?.id !== EBML.head) bad('нет EBML');
+  const segment = element(b, head.end);
+  if (segment?.id !== EBML.segment) bad('нет Segment');
+  if (segment.size !== Infinity && segment.end !== fileSize) bad('размер Segment');
+  let info = element(b, segment.data), seek = false;
+  while (info && (info.id === EBML.seekHead || info.id === EBML.empty)) {
+    if (info.id === EBML.seekHead && info.size) seek = true;
+    info = element(b, info.end);
+  }
+  if (info?.id !== EBML.info || info.end > b.length) bad('нет Info');
+  let scale = 1e6, duration = null;
+  for (let pos = info.data; pos < info.end;) {
+    const el = element(b, pos);
+    if (!el || el.end > info.end || el.id === EBML.crc) bad('состав Info');
+    if (el.id === EBML.scale) scale = uint(b, el);
+    if (el.id === EBML.duration) duration = el;
+    pos = el.end;
+  }
+  if (!scale) bad('TimecodeScale');
+  if (duration ? duration.size !== 4 && duration.size !== 8 : seek) bad(duration ? 'размер Duration' : 'SeekHead');
+  return { segment, info, scale, duration };
+}
+
+// Последняя метка времени, если от кластера в start до конца файла всё разбирается, иначе null.
+function lastTimeFrom(b, start) {
+  let cluster = null, last = null;
+  for (let pos = start; pos < b.length;) {
+    const el = element(b, pos);
+    if (!el) return b.length - pos < 12 ? last : null;
+    pos = el.end;
+    if (el.id === EBML.cluster) {
+      cluster = null;
+      pos = el.data;
+    } else if (el.id === EBML.time && el.size <= 8) {
+      if (el.end <= b.length) cluster = uint(b, el);
+    } else if (el.id === EBML.group) {
+      pos = el.data;
+    } else if (el.id === EBML.simpleBlock || el.id === EBML.block) {
+      const track = vint(b, el.data, 8, false);
+      const at = el.data + track?.len;
+      if (cluster === null || el.size < 4) return null;
+      if (at + 2 <= b.length) last = Math.max(last, cluster + ((b[at] << 8 | b[at + 1]) << 16 >> 16));
+    } else if (!CLUSTER_PARTS.includes(el.id) || el.size === Infinity) {
+      return null;
+    }
+  }
+  return last;
+}
+
+const readBlob = async (blob, from, to) => new Uint8Array(await blob.slice(from, to).arrayBuffer());
+
+async function lastWebmTime(blob) {
+  for (const size of [2 ** 18, 2 ** 21, 2 ** 24]) {
+    const b = await readBlob(blob, Math.max(0, blob.size - size), blob.size);
+    for (let i = b.length - 4; (i = b.lastIndexOf(0x1F, i)) >= 0; i--) {
+      if (b[i + 1] !== 0x43 || b[i + 2] !== 0xB6 || b[i + 3] !== 0x75) continue;
+      const last = lastTimeFrom(b, i);
+      if (last) return last;
+    }
+    if (b.length === blob.size) break;
+  }
+  return null;
+}
+
+async function withDuration(blob, clockMs, note) {
+  const b = await readBlob(blob, 0, 2 ** 16);
+  const { segment, info, scale, duration } = readWebmHeader(b, blob.size);
+  let ticks = await lastWebmTime(blob);
+  if (!ticks) {
+    if (!(clockMs > 0)) throw new Error('длительность неизвестна');
+    ticks = clockMs * 1e6 / scale;
+    note('webm-duration-by-clock', { seconds: clockMs / 1000 });
+  }
+
+  if (duration) {
+    const value = new DataView(new ArrayBuffer(duration.size));
+    if (duration.size === 8) value.setFloat64(0, ticks);
+    else value.setFloat32(0, ticks);
+    return new Blob([b.subarray(0, duration.data), value, blob.slice(duration.end)], { type: blob.type });
+  }
+  const infoHead = new DataView(new ArrayBuffer(8));
+  infoHead.setUint32(0, EBML.info);
+  infoHead.setUint32(4, 0x10000000 + info.size + 11);
+  const added = new DataView(new ArrayBuffer(11));
+  added.setUint16(0, EBML.duration);
+  added.setUint8(2, 0x88);
+  added.setFloat64(3, ticks);
+  const start = b.slice(0, info.start);
+  if (segment.size !== Infinity) {
+    let size = segment.size + 11 + 8 - (info.data - info.start);
+    if (size >= 2 ** (7 * segment.sizeLen) - 1) throw new Error('размер Segment не помещается');
+    for (let i = segment.data - 1; i >= segment.data - segment.sizeLen; i--) {
+      start[i] = size % 256;
+      size = Math.floor(size / 256);
+    }
+    start[segment.data - segment.sizeLen] |= 0x80 >> (segment.sizeLen - 1);
+  }
+  return new Blob([start, infoHead, b.subarray(info.data, info.end), added, blob.slice(info.end)], { type: blob.type });
+}
+
 // ---------- файлы ----------
 
-function buildFiles(session, chunks) {
+async function fixDuration(file, list, events) {
+  const note = (event, data) => events.push({ t: new Date().toISOString(), event, file: file.name, ...data });
+  try {
+    const { stream, seg } = list[0];
+    const started = events.findLast(e => e.event === 'segment-start' && e.stream === stream && e.seg === seg);
+    file.blob = await within(withDuration(file.blob, list.at(-1).t - Date.parse(started?.t), note), 5000);
+  } catch (e) {
+    note('webm-duration-error', { error: errText(e) });
+  }
+}
+
+async function buildFiles(session, chunks) {
   const part = session.status === 'done' ? '' : '-part';
   const groups = new Map();
   chunks.sort((a, b) => a.seg - b.seg || a.num - b.num);
@@ -1131,9 +1272,11 @@ function buildFiles(session, chunks) {
   const files = [...groups].map(([key, list]) => {
     const type = list[0].mime.split(';')[0];
     const ext = type.includes('mp4') ? 'mp4' : 'webm';
-    return { name: `${session.base}-${key}${part}.${ext}`, blob: new Blob(list.map(c => c.blob), { type }) };
+    return { name: `${session.base}-${key}${part}.${ext}`, blob: new Blob(list.map(c => c.blob), { type }), list };
   });
-  const { log: events, ...info } = session;
+  const { log: saved, ...info } = session;
+  const events = [...saved || []];
+  await Promise.all(files.map(f => f.name.endsWith('.webm') && fixDuration(f, f.list, events)));
   const report = { ...info, startedAt: new Date(session.startedAt).toISOString(), finishedAt: session.finishedAt && new Date(session.finishedAt).toISOString(), files: files.map(f => ({ name: f.name, size: f.blob.size })), events };
   files.push({ name: `${session.base}-log${part}.json`, blob: new Blob([JSON.stringify(report, null, 1)], { type: 'application/json' }) });
   return files;
@@ -1207,7 +1350,8 @@ async function showSaved() {
       try {
         const chunks = await loadChunks(session.id);
         if (run !== savedRun) return;
-        const files = buildFiles(session, chunks);
+        const files = await buildFiles(session, chunks);
+        if (run !== savedRun) return;
         renderFiles(list, files);
         text.textContent = `${title}, ${formatBytes(files.reduce((sum, f) => sum + f.blob.size, 0))}`;
       } catch (e) {
