@@ -1106,7 +1106,7 @@ async function finish() {
   }
   const stored = new Set((chunks || []).map(chunkKey));
   S.files = buildFiles({ ...S.session, log: S.log }, (chunks || []).concat(S.memChunks.filter(c => !stored.has(chunkKey(c)))));
-  $('doneTitle').textContent = chunks ? 'Скачайте файлы' : 'Запись не читается из браузера. Скачайте, что есть, обновите страницу и скачайте из «Прошлых записей».';
+  $('doneTitle').textContent = chunks ? 'Скачайте файлы' : 'Запись не читается из браузера. Скачайте, что есть, обновите страницу и скачайте из «Истории».';
   $('doneBody').hidden = false;
   renderFiles($('files'), S.files);
   $('doneState').textContent = `Файлов: ${S.files.length}`;

@@ -9,6 +9,33 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2315171c'/%3E%3Cpath d='M6 37l8-6.5h36l8 6.5Q32 63 6 37z' fill='%23f6f3ea'/%3E%3Ccircle cx='32' cy='39' r='11' fill='%2315171c'/%3E%3Ccircle cx='32' cy='39' r='6' fill='%23ff3b30'/%3E%3Cpath d='M0 14h64v17H0z' fill='%2315171c'/%3E%3Cpath d='M13 22L51 13' stroke='%23f6f3ea' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
 <script>
 (function () {
+  var VERSION = '2026-12-25.1';
+  var query = new URLSearchParams(location.search);
+  if (query.has('code') || query.has('state') || query.has('error') || !window.AbortController) return;
+  var abort = new AbortController(), late = false, touched = false;
+  var timer = setTimeout(function () { late = true; abort.abort(); }, 4000);
+  addEventListener('pointerdown', function () { touched = true; }, true);
+  addEventListener('keydown', function () { touched = true; }, true);
+  fetch('version.txt', { cache: 'no-store', signal: abort.signal }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
+    clearTimeout(timer);
+    var fresh = text.trim();
+    if (late || fresh === VERSION || !/^[\w.-]{1,40}$/.test(fresh)) return;
+    if (query.get('v') !== fresh) {
+      if (touched) return;
+      query.set('v', fresh);
+      return location.replace(location.pathname + '?' + query);
+    }
+    var show = function () {
+      var warn = document.getElementById('versionWarn');
+      warn.textContent = 'Версия устарела. Обновите: ' + (/Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl') + '+Shift+R';
+      warn.hidden = false;
+    };
+    if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show); else show();
+  }).catch(function () {});
+})();
+</script>
+<script>
+(function () {
   var root = document.documentElement, mq = matchMedia('(prefers-color-scheme: dark)');
   function saved() { try { return localStorage.getItem('bb2-theme'); } catch (e) { return null; } }
   function apply(pref) {
@@ -276,6 +303,7 @@ body.history #steps, body.history main > section:not(#saved) { display: none !im
 
 <noscript><div class="warn">Включите JavaScript.</div></noscript>
 <div id="fatal" class="card error" hidden></div>
+<div id="versionWarn" class="warn" hidden></div>
 <div id="browserWarn" class="warn" hidden>Лучше Chrome, Edge или Firefox. Здесь сделайте пробную запись.</div>
 <div id="spaceWarn" class="warn" hidden></div>
 <div id="banner" role="alert" hidden></div>
@@ -396,6 +424,6 @@ body.history #steps, body.history main > section:not(#saved) { display: none !im
   </div>
 </section>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=2026-12-25.1"></script>
 </body>
 </html>
